@@ -630,7 +630,10 @@ describe("browser coach backend selection", () => {
     const select = await screen.findByRole("combobox", { name: /select conversation/i });
     await user.selectOptions(select, "saved-conversation");
     expect(await screen.findByText("Saved coaching answer")).toBeInTheDocument();
-    expect(screen.getByText(/no workout history to analyse/i)).toBeInTheDocument();
+    // Cloud reads hosted history, so an empty LOCAL store keeps the question
+    // form instead of replacing it with the local empty state.
+    expect(screen.queryByText(/no workout history to analyse/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/analysis question/i)).toBeInTheDocument();
   });
 
   it("advertises cloud only from server capabilities, defaults off, and submits exactly once to cloud", async () => {

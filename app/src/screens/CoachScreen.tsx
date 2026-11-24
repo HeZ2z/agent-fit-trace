@@ -82,11 +82,16 @@ export function CoachScreen() {
   const snapshot = coach.snapshot;
   const snapshotStale = useMemo(() => {
     if (snapshot === null || historyStatus !== "ready") return false;
+    // A cloud run's snapshot is taken over the account's HOSTED history, not
+    // the local store. Comparing it to local records would report "history
+    // changed" whenever the device holds a different (or no) local copy, so
+    // the local-scope comparison only applies to local runs.
+    if (cloudSelected) return false;
     const scoped = filterRecords([...records], { from: snapshot.from, to: snapshot.to });
     const currentIds = new Set(scoped.map((record) => record.id));
     if (snapshot.recordIds.length !== currentIds.size) return true;
     return snapshot.recordIds.some((id) => !currentIds.has(id));
-  }, [snapshot, records, historyStatus]);
+  }, [snapshot, records, historyStatus, cloudSelected]);
 
   const rangeEmpty = snapshot !== null && snapshot.recordCount === 0;
 
@@ -287,7 +292,7 @@ export function CoachScreen() {
         </div>
       ) : historyStatus === "loading" ? (
         <p role="status">{t("Loading workout history…")}</p>
-      ) : historyEmpty && coach.snapshot === null ? (
+      ) : historyEmpty && coach.snapshot === null && !cloudSelected ? (
         <div className="empty-state">
           <p>{t("No workout history to analyse yet.")}</p>
           <Link to="/workout/new">{t("Log your first workout")}</Link>
