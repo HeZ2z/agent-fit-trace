@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@earendil-works/pi-agent-core':
-        specifier: 0.85.1
-        version: 0.85.1(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(ws@8.21.3)(zod@4.6.7)
       '@earendil-works/pi-ai':
         specifier: 0.85.1
         version: 0.85.1(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(ws@8.21.3)(zod@4.6.7)
@@ -7167,9 +7164,7 @@ snapshots:
       metro-runtime: 0.87.1
     transitivePeerDependencies:
       - '@babel/core'
-      - bufferutil
       - supports-color
-      - utf-8-validate
 
   '@react-native/normalize-colors@0.74.89': {}
 

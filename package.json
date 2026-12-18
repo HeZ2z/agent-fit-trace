@@ -29,7 +29,6 @@
     "mobile:export:android": "pnpm --filter @agent-fit-trace/mobile export:android"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "0.85.1",
     "@earendil-works/pi-ai": "0.85.1"
   },
   "devDependencies": {

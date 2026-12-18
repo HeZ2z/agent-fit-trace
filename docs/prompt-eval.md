@@ -20,7 +20,7 @@ evaluating before scoring.
 | **MCP host** | `.pi/skills/training-coach/SKILL.md`, served as the `training-coach` MCP prompt (`packages/fit-trace-mcp/src/prompts.ts:33-41`, `packages/fit-trace-mcp/src/server.ts:27-42`) | `import_workout`, `get_training_history`, `analyze_progress`, `generate_next_plan` (`packages/fit-trace-mcp/src/tools.ts:124-234`; `docs/mcp.md:92-100`) | **Yes**, `generate_next_plan` returns `is_draft: true` / `requires_confirmation: true` and never writes (`packages/fit-trace-mcp/src/tools.ts:208-233`) | `import_workout` can save a workout record; no tool saves a plan | Yes, see below |
 | **pi extension normal mode** | Same Skill, auto-discovered from `.pi/skills/`; the extension is auto-loaded from `.pi/extensions/` (`.pi/extensions/fit-trace/index.ts:7`) | Same four tools (`index.ts:382-385`); coached mode registers only two and returns early (`index.ts:375-379`). Normal mode also exposes pi's built-in coding tools unless `--no-builtin-tools` is passed | **Yes**, same draft-only tool (`index.ts:322-352`) | `import_workout` can save a workout record; no plan write | Yes, see below |
 | **App local pi (coached)** | `COACHED_SYSTEM_PROMPT` in `server/coaching/piProcessAdapter.ts:78-85`; `--no-skills` is passed (`:93-112`), so the Skill is **not** loaded | `COACHED_TOOL_NAMES` only: `get_training_history`, `analyze_progress` (`packages/fit-trace-api-contracts/src/coaching.ts:167`; allowlist `server/coaching/coachedToolPolicy.ts:23-25`) | **No** — `generate_next_plan` is explicitly denied (`coachedToolPolicy.ts:28-39`) | No write tools; the run cannot confirm dialogs or persist a plan | Yes, see below |
-| **Cloud coach** | `SYSTEM_PROMPT` in `server/cloud/openRouterProvider.ts:199-205` (default `builtin` agent) or the same text in `server/cloud/piAgentProvider.ts:86-92` (agent `pi-agent-core`); selection is in `server/cloud/workerEntrypoint.ts:41-48` | Only the two history/analysis tools (`openRouterProvider.ts:207-246`; `piAgentProvider.ts:485-525`) | **No** | No write tools; the prompt forbids claiming a write or a confirmed plan (`openRouterProvider.ts:203`) | No local path; requires a hosted deployment with cloud coaching available (`docs/coaching-api.md:116-125`) |
+| **Cloud coach** | `SYSTEM_PROMPT` in `server/cloud/openRouterProvider.ts:199-205` | Only the two history/analysis tools (`openRouterProvider.ts:207-246`) | **No** | No write tools; the prompt forbids claiming a write or a confirmed plan (`openRouterProvider.ts:203`) | No local path; requires a hosted deployment with cloud coaching available (`docs/coaching-api.md:116-125`) |
 
 Notes:
 
@@ -36,9 +36,6 @@ Notes:
 - The app local pi path is the same loopback coaching service used by the
   launcher and the daemon (`docs/coaching-api.md:130-136`); `local-pi` is the
   default backend for a request that omits both backend ids.
-- For the cloud entry, record which worker agent is configured (`builtin` or
-  `pi-agent-core`). The two providers currently share the same prompt and tool
-  surface, but that is a fact to verify per deployment, not an assumption.
 
 ### Running each entry
 
