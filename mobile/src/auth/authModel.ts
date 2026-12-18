@@ -8,7 +8,7 @@
  * Node's TypeScript type stripping (see `tests/mobileAuthModel.test.ts`).
  *
  * Guest/local-only remains the default product mode. These helpers only build
- * the sign-in foundation; they never trigger a sync or a cloud-coach call.
+ * the sign-in foundation; they never trigger a sync or any other authenticated request.
  */
 
 /**

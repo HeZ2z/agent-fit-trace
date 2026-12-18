@@ -43,7 +43,7 @@ import {
  * Account state for the mobile app.
  *
  * Guest/local-only stays the default: nothing here touches the workout store,
- * starts a sync, or calls a cloud coach. The provider only owns the signed-in
+ * starts a sync, or consumes the session. The provider only owns the signed-in
  * identity — sign-in, session restore/refresh, sign-out and the token storage
  * handoff — so a later slice can consume `session` to enable those features.
  */

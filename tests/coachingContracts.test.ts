@@ -32,7 +32,6 @@ import {
   parseRuntimeEventEnvelope,
   parseSnapshotFilter,
   parseSubmitCoachingRunInput,
-  qualifyCloudBackend,
   replayRunState,
   resolveCoachingBackendSelection,
   utf8ByteLength,
@@ -293,7 +292,7 @@ test("cancel body carries no runId; runtime ids are strict; calendar dates are s
   assert.deepEqual(parseSnapshotFilter({ from: "2026-09-01", to: "2026-09-03" }), { from: "2026-09-01", to: "2026-09-03" });
 });
 
-test("backend/runtime selection defaults to local-pi and never silently chooses cloud", () => {
+test("backend/runtime selection defaults to local-pi", () => {
   assert.deepEqual(resolveCoachingBackendSelection({}), {
     backendId: "local-pi",
     runtimeId: "pi",
@@ -309,19 +308,8 @@ test("backend/runtime selection defaults to local-pi and never silently chooses 
     runtimeId: "codex",
     executionLocation: "local",
   });
-  assert.deepEqual(resolveCoachingBackendSelection({ backendId: "cloud-default" }), {
-    backendId: "cloud-default",
-    runtimeId: "hosted-sdk",
-    executionLocation: "cloud",
-  });
-  assert.deepEqual(resolveCoachingBackendSelection({ runtimeId: "hosted-sdk" }), {
-    backendId: "cloud-default",
-    runtimeId: "hosted-sdk",
-    executionLocation: "cloud",
-  });
   // Mismatches and unknown ids fail closed.
   assert.throws(() => resolveCoachingBackendSelection({ backendId: "local-opencode", runtimeId: "codex" }));
-  assert.throws(() => resolveCoachingBackendSelection({ backendId: "cloud-default", runtimeId: "pi" }));
   assert.throws(() => resolveCoachingBackendSelection({ runtimeId: "shell" }));
   assert.throws(() => resolveCoachingBackendSelection({ backendId: "local-cloud" }));
 });
@@ -370,21 +358,6 @@ test("capability discovery is versioned, strict, and keeps planned backends unav
         available: false,
         capabilities: capabilities({ nativeContinuation: false, cancelConfirmation: "unsupported" }),
         unavailableReason: { code: "adapter-not-implemented", message: "not implemented" },
-      }),
-      backend({
-        backendId: "cloud-default",
-        runtimeId: "hosted-sdk",
-        executionLocation: "cloud",
-        displayName: "Cloud coach",
-        available: false,
-        capabilities: capabilities({
-          nativeContinuation: false,
-          cancelConfirmation: "unsupported",
-          accountEligibility: "required",
-          quotaReservation: "required",
-          dataDestination: "vendor-api",
-        }),
-        unavailableReason: { code: "identity-unverified", message: "identity missing" },
       }),
     ],
   };
@@ -435,37 +408,8 @@ test("capability discovery is versioned, strict, and keeps planned backends unav
   assert.throws(() =>
     parseCoachingBackendDescriptor(backend({ executablePath: 42 })),
   );
-  // Cloud descriptors must require account qualification + quota.
-  assert.throws(() =>
-    parseCoachingBackendDescriptor(
-      backend({
-        backendId: "cloud-default",
-        runtimeId: "hosted-sdk",
-        available: false,
-        capabilities: capabilities({ accountEligibility: "not-required", quotaReservation: "required" }),
-        unavailableReason: { code: "quota-not-configured", message: "x" },
-      }),
-    ),
-  );
-  // Cloud descriptors must declare a vendor data destination.
-  assert.throws(() =>
-    parseCoachingBackendDescriptor(
-      backend({
-        backendId: "cloud-default",
-        runtimeId: "hosted-sdk",
-        executionLocation: "cloud",
-        available: false,
-        capabilities: capabilities({
-          accountEligibility: "required",
-          quotaReservation: "required",
-          dataDestination: "cli-provider",
-        }),
-        unavailableReason: { code: "quota-not-configured", message: "x" },
-      }),
-    ),
-  );
   // The location is fixed by the backend and must not be misreported.
-  assert.throws(() => parseCoachingBackendDescriptor(backend({ executionLocation: "cloud" })));
+  assert.throws(() => parseCoachingBackendDescriptor(backend({ executionLocation: "remote" })));
   // Backend/runtime mismatch and duplicate backends reject.
   assert.throws(() => parseCoachingBackendDescriptor(backend({ runtimeId: "codex" })));
   assert.throws(() =>
@@ -477,47 +421,6 @@ test("capability discovery is versioned, strict, and keeps planned backends unav
   // Wrong discovery version rejects instead of guessing.
   assert.throws(() =>
     parseCoachingCapabilityDiscovery({ ...discovery, discoveryVersion: COACHING_DISCOVERY_VERSION + 1 }),
-  );
-});
-
-test("cloud qualification fails closed for missing/guest identity and missing quota", () => {
-  const formal = { accountId: "user-1", isAnonymous: false };
-  const guest = { accountId: "guest-1", isAnonymous: true };
-  const quota = { configured: true, remaining: 5 };
-
-  assert.equal(qualifyCloudBackend({}).eligible, false);
-  assert.equal(qualifyCloudBackend({}).reason?.code, "identity-unverified");
-  assert.equal(qualifyCloudBackend({ quota, providerConfigured: true }).eligible, false);
-  assert.equal(qualifyCloudBackend({ identity: guest, quota, providerConfigured: true }).reason?.code, "guest-cloud-forbidden");
-  assert.equal(qualifyCloudBackend({ identity: formal, providerConfigured: true }).reason?.code, "quota-not-configured");
-  assert.equal(
-    qualifyCloudBackend({ identity: formal, quota: { configured: false, remaining: 5 }, providerConfigured: true }).reason?.code,
-    "quota-not-configured",
-  );
-  assert.equal(
-    qualifyCloudBackend({ identity: formal, quota: { configured: true, remaining: 0 }, providerConfigured: true }).reason?.code,
-    "quota-exhausted",
-  );
-  assert.equal(qualifyCloudBackend({ identity: formal, quota, providerConfigured: false }).reason?.code, "provider-unconfigured");
-  assert.deepEqual(qualifyCloudBackend({ identity: formal, quota, providerConfigured: true }), { eligible: true });
-
-  // A caller-supplied guest/entitlement flag is not an input: the trusted
-  // classification is authoritative, so a forged object cannot unlock cloud.
-  assert.equal(
-    qualifyCloudBackend({
-      identity: { ...guest, guestAllowed: true, isAnonymous: true } as { accountId: string; isAnonymous: boolean },
-      quota,
-      providerConfigured: true,
-    }).eligible,
-    false,
-  );
-  assert.equal(
-    qualifyCloudBackend({
-      identity: { ...formal, isAnonymous: undefined } as unknown as { accountId: string; isAnonymous: boolean },
-      quota,
-      providerConfigured: true,
-    }).reason?.code,
-    "identity-unverified",
   );
 });
 

@@ -1,12 +1,11 @@
 import { WorkoutSyncSettings } from "./WorkoutSyncSettings.tsx";
-import { CloudDestinationSettings } from "./CloudDestinationSettings.tsx";
 /**
  * Coaching backend settings.
  *
  * The page exists because choosing an agent backend is a configuration
- * decision, not a chat affordance, and ADR 0008 requires the choice to be made
- * somewhere the user can see what is actually installed: which CLI, which
- * version, which binary, and — when it cannot be used — why.
+ * decision, not a chat affordance, and the choice belongs somewhere the user
+ * can see what is actually installed: which CLI, which version, which binary,
+ * and — when it cannot be used — why.
  *
  * What this page deliberately does NOT do:
  *
@@ -22,18 +21,12 @@ import { CloudDestinationSettings } from "./CloudDestinationSettings.tsx";
  * - **It never asserts availability.** Every entry comes from the server's
  *   descriptors; the page only renders them and refuses to select a disabled
  *   one.
- *
- * Guest behaviour follows ADR 0008: the local CLI section renders normally
- * (probing needs no account), and the cloud section is a placeholder rather than
- * a blank, because absence reads as "broken" and that is the wrong assumption to
- * leave a user with.
  */
 
 import { useMemo } from "react";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { useI18n } from "../i18n/useI18n.ts";
 import { useCoachDiscovery } from "../coaching/CoachDiscoveryContext.tsx";
-import { isCloudCoachingProxied } from "../api/runtimeMode.ts";
 import { preferredBackendChoice, readBackendPreference, writeBackendPreference } from "../coaching/coachBackend.ts";
 import type { CoachBackendOption } from "../coaching/coachBackend.ts";
 
@@ -97,24 +90,12 @@ export function CoachSettingsScreen() {
     refresh,
     defaultBackendId,
     defaultBackendSource,
-    mode,
     preferenceRevision,
     notifyPreferenceChanged,
   } = useCoachDiscovery();
   const accountId = user?.id ?? null;
-  const isGuest = user?.isAnonymous !== false;
-  // The daemon's reviewed proxy to the approved hosted destination. It is a
-  // transport capability; the hosted route still decides entitlement.
-  const cloudProxy = isCloudCoachingProxied();
 
-  const localOptions = useMemo(
-    () => backends.filter((option) => option.location === "local"),
-    [backends],
-  );
-  const cloudOptions = useMemo(
-    () => backends.filter((option) => option.location === "cloud"),
-    [backends],
-  );
+  const localOptions = backends;
 
   // The preference is per account; a guest has none, so the server's suggestion
   // (or the eventual default) is what the radio shows.
@@ -124,12 +105,10 @@ export function CoachSettingsScreen() {
       defaultId: defaultBackendId,
       defaultSource: defaultBackendSource,
       options: backends,
-      cloudProxy,
-      cloudSupported: cloudProxy || mode === "browser",
     });
     // `preferenceRevision` is not read directly; it is the invalidation signal
     // that makes this recompute after `writeBackendPreference`.
-  }, [accountId, backends, defaultBackendId, defaultBackendSource, cloudProxy, mode, preferenceRevision]);
+  }, [accountId, backends, defaultBackendId, defaultBackendSource, preferenceRevision]);
   const selected = selection.backendId;
 
   function select(id: CoachBackendOption["id"]): void {
@@ -199,56 +178,6 @@ export function CoachSettingsScreen() {
       </section>
 
       {authSurface === "daemon-optional" ? <WorkoutSyncSettings /> : null}
-      <section className="me-section" aria-labelledby="coach-settings-cloud">
-        <h2 id="coach-settings-cloud">{t("Cloud coaching")}</h2>
-        {isGuest ? (
-          // ADR 0008: a placeholder, not a blank. A missing section is
-          // indistinguishable from a broken one, and "broken" is the cheaper
-          // assumption for a user to reach.
-          <p data-testid="cloud-placeholder">
-            {t(
-              "Cloud coaching runs on the hosted service and needs a signed-in account, so it is not available as a guest. Sign in from the Me screen to enable it.",
-            )}
-          </p>
-        ) : !cloudProxy ? (
-          <p data-testid="cloud-not-wired">
-            {t(
-              "This build has no approved cloud server destination, so cloud coaching is unavailable. Only local coaching can run.",
-            )}
-          </p>
-        ) : (
-          <>
-            <p data-testid="cloud-history-disclosure">
-              {t(
-                "The hosted coach reads the workout records synced to your account. Records that exist only on this device are not visible to it until you sync them.",
-              )}
-            </p>
-            {mode === "launcher" ? (
-              <CloudDestinationSettings onChanged={() => void refresh()} />
-            ) : null}
-          </>
-        )}
-        {cloudOptions.length > 0 ? (
-          <ul className="coach-backend-list">
-            {cloudOptions.map((option) => (
-              <BackendRow
-                key={option.id}
-                option={option}
-                selected={selected === option.id}
-                disabled={accountId === null}
-                onSelect={() => select(option.id)}
-              />
-            ))}
-          </ul>
-        ) : cloudProxy && !isGuest && status === "loading" ? (
-          <p data-testid="cloud-checking">{t("Checking cloud availability…")}</p>
-        ) : null}
-        {mode === "inactive" ? (
-          <p className="coach-settings-note">
-            {t("This build has no coaching surface configured.")}
-          </p>
-        ) : null}
-      </section>
     </section>
   );
 }

@@ -736,13 +736,12 @@ test("an empty FIT_TRACE_APP_DIST is treated as unset (repo default)", () => {
   assert.equal(flagged.distDir, "/repo/app/dist");
 });
 
-test("launcher runtime config defaults to pi, accepts local CLIs, and rejects cloud/unknown", () => {
+test("launcher runtime config defaults to pi, accepts local CLIs, and rejects unknown", () => {
   const base = { FIT_TRACE_API_BASE_URL: "https://example.com/api/v1" };
   assert.equal(resolveLauncherConfig(base, {}, "/repo").runtimeId, "pi");
   assert.equal(resolveLauncherConfig({ ...base, FIT_TRACE_RUNTIME: "codex" }, {}, "/repo").runtimeId, "codex");
   assert.equal(resolveLauncherConfig(base, { runtime: "opencode" }, "/repo").runtimeId, "opencode");
   assert.throws(() => resolveLauncherConfig(base, { runtime: "shell" }, "/repo"), /invalid coaching runtime/);
-  assert.throws(() => resolveLauncherConfig(base, { runtime: "hosted-sdk" }, "/repo"), /cannot configure/);
 });
 
 test("browser open is loopback-only", () => {
@@ -852,10 +851,6 @@ test("pi-unavailable launches fail coaching runs clearly, not as spawn errors", 
     );
     assert.equal(discovery.discoveryVersion, 1);
     assert.equal(discovery.backends.find((entry) => entry.backendId === "local-pi")?.available, false);
-    assert.equal(
-      discovery.backends.find((entry) => entry.backendId === "cloud-default")?.available,
-      false,
-    );
     const session = await fetch(`${server.url}/coaching/sessions`, {
       method: "POST",
       headers: { ...creds, "content-type": "application/json" },
@@ -905,15 +900,13 @@ test("pi-unavailable launches fail coaching runs clearly, not as spawn errors", 
     const runtime = await (await fetch(`${server.url}/fit-trace-runtime.js`)).text();
     assert.match(runtime, /piAvailable: false/);
     // Discovery tells the truth: pi is unavailable with a reason, and the
-    // planned CLIs/cloud are never advertised as available.
+    // planned CLIs are never advertised as available.
     const directDiscovery = server.service.discoverBackends({ id: "user-nopi" });
     const byId = new Map(directDiscovery.backends.map((entry) => [entry.backendId, entry]));
     assert.equal(byId.get("local-pi")?.available, false);
     assert.equal(byId.get("local-pi")?.unavailableReason?.code, "cli-not-installed");
     assert.equal(byId.get("local-codex")?.available, false);
     assert.equal(byId.get("local-codex")?.unavailableReason?.code, "adapter-not-implemented");
-    assert.equal(byId.get("cloud-default")?.available, false);
-    assert.equal(byId.get("cloud-default")?.unavailableReason?.code, "identity-unverified");
   } finally {
     await server.close();
     upstream.setResponder(() => null);

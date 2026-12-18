@@ -128,8 +128,6 @@ export const messages: Record<string, string> = {
   "Coach": "教练",
   "Read-only analysis of your stored workouts. The coach reads a backend-issued snapshot of this account and the selected range — your records are never rewritten by a run.": "对已存储训练记录的只读分析。教练会读取后端为本账号和所选范围签发的快照——一次运行绝不会改写你的记录。",
   "Guests can use their own local coach only: install pi, then run": "访客只能使用自己的本地教练：安装 pi，然后在当前机器上运行",
-  " from this machine. Cloud coaching requires a formal account.": "。云教练需要正式账号。",
-  "Hosted cloud coaching uses credits and sends your question and workout data to the provider.": "云端教练消耗额度，问题和训练数据会发送给服务商。",
   "{backend} runs locally. Your question and workout data are sent to its model provider.": "{backend} 在本机运行，问题和训练数据会发送给模型服务商。",
   "{backend} · active": "{backend} · 进行中",
   "Analysis details": "分析详情",
@@ -141,9 +139,8 @@ export const messages: Record<string, string> = {
   "{label} — unavailable: {reason}": "{label} — 不可用：{reason}",
   "This run is pinned to {backend}. Replay, cancel, and restore keep using that backend even if the selection changes.": "本次运行固定使用 {backend}。重放、取消和恢复都会继续使用该后端，即使选择发生变化。",
   "Retry availability": "重试可用性",
-  "Cloud coach: the run executes in the hosted cloud and spends cloud coaching credits. Your question and the selected workout snapshot are sent to the configured cloud provider.": "云端教练：运行在托管云端执行，并消耗云端教练额度。你的问题和所选训练快照会发送给已配置的云端提供方。",
   "Local coach ({backend}): the run executes on this machine through that local CLI. Your question and snapshot go to the model provider configured for it; workout storage stays local.": "本地教练（{backend}）：运行通过该本地 CLI 在这台机器上执行。你的问题和快照会发送给为其配置的模型提供方；训练存储仍保留在本地。",
-  "pi is not installed on this machine, so the local pi coach cannot run. Select an available cloud or other local backend, install pi, or keep using workout logging and history.": "这台机器未安装 pi，因此本地 pi 教练无法运行。请选择一个可用的云端或其他本地后端、安装 pi，或继续使用训练记录与历史功能。",
+  "pi is not installed on this machine, so the local pi coach cannot run. Select another available local backend, install pi, or keep using workout logging and history.": "这台机器未安装 pi，因此本地 pi 教练无法运行。请选择另一个可用的本地后端、安装 pi，或继续使用训练记录与历史功能。",
   "Could not load workout history: {error}": "无法加载训练历史：{error}",
   "Unknown error.": "未知错误。",
   "Loading workout history…": "正在加载训练历史…",
@@ -160,7 +157,6 @@ export const messages: Record<string, string> = {
   "Showing up to 100 conversations and 200 messages per conversation.": "最多显示 100 段对话，每段最多显示 200 条消息。",
   "Select conversation": "选择对话",
   "Loading conversations…": "正在加载对话…",
-  "Your cloud conversation is saved to your account and relevant history is sent to the provider.": "云端对话会保存在你的账户中，相关历史会发送给模型提供方。",
   "Each question starts a separate analysis. Include any context the coach needs.": "每次提问都会开始一次独立分析，请在问题中提供教练需要的背景。",
   "You": "你",
   "Analysis question": "分析问题",
@@ -212,26 +208,10 @@ export const messages: Record<string, string> = {
   "Check again": "重新检查",
   "Version {version}": "版本 {version}",
   "Path:": "路径：",
-  "Cloud coaching": "云端教练",
-  "Cloud coaching runs on the hosted service and needs a signed-in account, so it is not available as a guest. Sign in from the Me screen to enable it.":
-    "云端教练在托管服务上运行，需要登录账号，因此访客无法使用。请从“我的”页面登录以启用。",
-  "This build has no approved cloud server destination, so cloud coaching is unavailable. Only local coaching can run.":
-    "此构建没有已批准的云服务器目标，因此云端教练不可用。只能运行本地教练。",
-  "The hosted coach reads the workout records synced to your account. Records that exist only on this device are not visible to it until you sync them.":
-    "托管教练会读取已同步到账号的训练记录。仅存在于本机的记录在你同步之前对它不可见。",
-  "Hosted cloud coaching uses credits, reads the records synced to your account, and sends your question and that data to the provider. Records that exist only on this device are not visible until you sync them.":
-    "云端教练会消耗额度，读取已同步到账号的训练记录，并将你的问题与这些数据发送给提供方。仅存在于本机的记录在你同步之前不可见。",
-  "Checking cloud availability…": "正在检查云端可用性…",
   "This build has no coaching surface configured.": "此构建未配置教练功能。",
 
   /* ── coach notices (CoachScreen) ────────────────────────────── */
-  "Cloud coaching requires a formal account. Guests can use their own local coach only: install pi, then run `agent-fit-trace start` on this machine.":
-    "云端教练需要正式账号。访客只能使用自己的本地教练：安装 pi，然后在本机运行 `agent-fit-trace start`。",
-  "Cloud coaching is unavailable until your account identity is verified.":
-    "在你的账号身份通过验证之前，云端教练不可用。",
   "The selected coach backend is unavailable.": "所选的教练后端不可用。",
-  "Cloud coaching is selected for the next run. It uses your cloud coaching credits.":
-    "下一次运行已选择云端教练。它会消耗你的云端教练额度。",
   "Workout history is not ready yet. Wait for it to load before importing.":
     "训练历史尚未就绪。请等待其加载完成后再导入。",
   "Workout history changed since the preview. Review the current conflicts before importing.":

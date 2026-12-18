@@ -2,33 +2,25 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AnalysisResult } from "@agent-fit-trace/core";
 import { API_ERROR_CODES, ApiError, COACHING_ERROR_CODES, NetworkError, isCoachingBackendId } from "@agent-fit-trace/api-contracts";
 import type {
-  CloudDestinationStatus,
   CoachingBackendId,
   CoachingDataSnapshot,
   CoachingEventEnvelope,
   CoachingTerminalStatus,
 } from "@agent-fit-trace/api-contracts";
-import { CloudCoachingClient } from "../api/cloudCoachingClient.ts";
-import { readCloudDestination } from "../api/cloudDestination.ts";
 import { CoachingClient } from "../api/coachingClient.ts";
 import {
-  isCloudCoachingProxied,
   isCoachingEnabled,
-  isHttpModeActive,
   runtimePiAvailable,
 } from "../api/runtimeMode.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import {
-  cloudOptionFromCapabilities,
   defaultCoachBackend,
   descriptorToOption,
   initialBackendOptions,
   isBackendSupportedInMode,
-  isCloudBackend,
   localBackendSelection,
   preferredBackendChoice,
   localPiOption,
-  unavailableCloudOption,
   readBackendPreference,
   writeBackendPreference,
 } from "./coachBackend.ts";
@@ -40,7 +32,6 @@ import {
   useSharedBackendOptions,
 } from "./CoachDiscoveryContext.tsx";
 import type { CoachBackendOption, CoachMode, CoachRunClient, LocalSelectionSource } from "./coachBackend.ts";
-import { CoachClientRouter } from "./coachClientRouter.ts";
 
 /**
  * Resume v1 remains the compact pi-compatible record. Resume v2 adds the
@@ -55,17 +46,11 @@ interface CoachResumeRecord {
   version: 1 | 2;
   accountId: string;
   backendId: CoachingBackendId;
-  origin: "local" | "cloud";
+  origin: "local";
   sessionId: string;
   runId: string;
   /** Highest folded event seq, or -1 before the first event. */
   lastSeq: number;
-  /**
-   * Custom cloud destination binding (#87). Present on cloud runs created or
-   * refreshed after server binding was introduced; absent on legacy records.
-   */
-  destination?: string;
-  issuer?: string;
 }
 
 function isNonBlank(value: unknown): value is string {
@@ -76,10 +61,6 @@ function isResumeCursor(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= -1;
 }
 
-function originFor(backendId: CoachingBackendId): "local" | "cloud" {
-  return isCloudBackend(backendId) ? "cloud" : "local";
-}
-
 function resumeBackendName(backendId: CoachingBackendId): string {
   switch (backendId) {
     case "local-pi":
@@ -88,36 +69,7 @@ function resumeBackendName(backendId: CoachingBackendId): string {
       return "the local Codex coach";
     case "local-opencode":
       return "the local OpenCode coach";
-    case "cloud-default":
-      return "the cloud coach";
   }
-}
-
-/**
- * A saved cloud run may be resumed only against the destination and issuer that
- * created it. A legacy record (no binding) is safe only on the official
- * destination; otherwise it is retained and surfaced as blocked, never replayed
- * through a new host (#87).
- */
-function cloudResumeBlockMessage(
-  record: CoachResumeRecord,
-  status: CloudDestinationStatus,
-): string | null {
-  if (record.destination !== undefined && record.issuer !== undefined) {
-    if (status.destination === record.destination && status.issuer === record.issuer) return null;
-    return (
-      `A saved cloud run belongs to ${record.destination}, but this app now uses ` +
-      `${status.destination ?? "a different or unconfigured cloud server"}. The saved run was kept ` +
-      "and was not replayed against the new server. Switch back to the original server to resume it, " +
-      "or start a new run."
-    );
-  }
-  if (status.source === "official") return null;
-  return (
-    "A saved cloud run predates cloud-server binding, and this app now uses a custom cloud server. " +
-    "The saved run was kept and was not replayed against the custom server. Reset to the official " +
-    "server to resume it, or start a new run."
-  );
 }
 
 function readStoredCoachResume(): CoachResumeRecord | null {
@@ -137,18 +89,14 @@ function readStoredCoachResume(): CoachResumeRecord | null {
           isNonBlank(record.runId) &&
           isResumeCursor(record.lastSeq)
         ) {
-          const destination = isNonBlank(record.destination) ? record.destination : undefined;
-          const issuer = isNonBlank(record.issuer) ? record.issuer : undefined;
           return {
             version: 2,
             accountId: record.accountId,
             backendId: record.backendId,
-            origin: originFor(record.backendId),
+            origin: "local",
             sessionId: record.sessionId,
             runId: record.runId,
             lastSeq: record.lastSeq,
-            // A partial pair is treated as legacy/unbound, never half-trusted.
-            ...(destination !== undefined && issuer !== undefined ? { destination, issuer } : {}),
           };
         }
       }
@@ -187,17 +135,14 @@ function writeStoredCoachResume(record: CoachResumeRecord): void {
         version: 2,
         accountId: record.accountId,
         backendId: record.backendId,
-        origin: originFor(record.backendId),
+        origin: "local",
         sessionId: record.sessionId,
         runId: record.runId,
         lastSeq: record.lastSeq,
-        ...(record.destination !== undefined && record.issuer !== undefined
-          ? { destination: record.destination, issuer: record.issuer }
-          : {}),
       }),
     );
     // Old pi clients read only v1; keep the exact compact shape for local-pi
-    // runs. Cloud/non-pi runs never masquerade as a pi resume.
+    // runs. Non-pi runs never masquerade as a pi resume.
     if (record.backendId === "local-pi") {
       storage.setItem(
         COACH_RESUME_STORAGE_KEY,
@@ -310,17 +255,14 @@ export interface CoachToolActivity {
 
 export interface CoachSubmitInput {
   question: string;
-  conversationId?: string;
   from?: string;
   to?: string;
 }
 
-/** Transport-neutral submit result: local and cloud runs share these ids. */
 type CoachSubmittedRun = Awaited<ReturnType<CoachRunClient["submitRun"]>>;
 
 interface PendingSubmit {
   prompt: string;
-  conversationId?: string;
   filter: { from?: string; to?: string };
   idempotencyKey: string;
   snapshotHandle: { snapshotId: string; source: string; accountId: string };
@@ -374,8 +316,7 @@ function toFilter(input: CoachSubmitInput): { from?: string; to?: string } {
 }
 
 /**
- * Account-level coaching owner over the approved local and cloud coaching
- * transports.
+ * Account-level coaching owner over the local coaching transport.
  *
  * One instance per account lives in `CoachingProvider` (mounted by `Layout`,
  * which survives child-route changes): it keeps a single client/session/run
@@ -387,28 +328,18 @@ function toFilter(input: CoachSubmitInput): { from?: string; to?: string } {
  *
  * Backend selection is for the NEXT run. A run pins its backend at
  * submit/resume time, and replay/cancel/cleanup keep addressing that pinned
- * transport even if the selector changes.
+ * backend even if the selector changes.
  */
 export function useCoachSession({ client: clientProp }: { client?: CoachRunClient } = {}) {
   const { status, getAccessToken, user } = useAuth();
   const accountId = user?.id ?? null;
   const explicitClient = clientProp !== undefined;
   const launcherMode = !explicitClient && isCoachingEnabled();
-  const browserMode = !explicitClient && !launcherMode && isHttpModeActive();
   const coachMode: CoachMode = explicitClient
     ? "explicit"
     : launcherMode
       ? "launcher"
-      : browserMode
-        ? "browser"
-        : "inactive";
-  // A daemon that proxies the hosted coach adds cloud to launcher mode. The
-  // legacy launcher never sets this, so its mode-exclusive behaviour is intact.
-  const cloudProxy = !explicitClient && isCloudCoachingProxied();
-  // `isAnonymous === true` is the only verified guest signal. `undefined`/
-  // missing classification fails cloud closed: it is never treated as formal.
-  const isGuest = user?.isAnonymous === true;
-  const identityUnverified = user !== null && user.isAnonymous !== false;
+      : "inactive";
   // The owner must not touch coaching endpoints until the account is VERIFIED
   // signed-in and a coaching mode is active. An explicitly injected client
   // (tests / embedding) is an explicit opt-in. During auth `loading` (a
@@ -451,26 +382,7 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       new CoachingClient({ getAccessToken: boundTokenProvider, accountId }),
     [sharedClient, boundTokenProvider, accountId],
   );
-  // Destination+issuer+binding of the cloud run this hook is currently bound
-  // to. Established run-scoped requests echo the binding so a destination
-  // change cannot silently redirect reconnect/cancel/same-key retries.
-  const cloudBindingRef = useRef<{
-    destination: string;
-    issuer: string;
-    binding: string;
-  } | null>(null);
-  const cloudClient = useMemo(
-    () => new CloudCoachingClient({
-      getAccessToken: boundTokenProvider,
-      destinationBinding: () => cloudBindingRef.current?.binding ?? null,
-    }),
-    [boundTokenProvider],
-  );
-  const router = useMemo(
-    () => new CoachClientRouter({ local: localClient, cloud: cloudClient }),
-    [localClient, cloudClient],
-  );
-  const client: CoachRunClient = clientProp ?? router;
+  const client: CoachRunClient = clientProp ?? localClient;
   // Latest committed client for the unmount cleanup (which runs once and must
   // not re-run on client-identity changes).
   const clientRef = useRef(client);
@@ -489,22 +401,16 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
   const [expiredFirstSeq, setExpiredFirstSeq] = useState(0);
   // Backend selection (next run) is separate from the run's pinned backend.
   const [selectedBackend, setSelectedBackend] = useState<CoachingBackendId | null>(() =>
-    defaultCoachBackend({ mode: coachMode, accountId, guest: user?.isAnonymous !== false, cloudProxy }),
+    defaultCoachBackend({ mode: coachMode, accountId }),
   );
   const [selectionSource, setSelectionSource] = useState<LocalSelectionSource>(() =>
-    accountId !== null && defaultCoachBackend({ mode: coachMode, accountId, guest: user?.isAnonymous !== false, cloudProxy }) !== null ? "preference" : "none",
+    accountId !== null && defaultCoachBackend({ mode: coachMode, accountId }) !== null ? "preference" : "none",
   );
   const [activeBackend, setActiveBackend] = useState<CoachingBackendId | null>(null);
-  const [runConversationId, setRunConversationId] = useState<string | null>(null);
   const [backends, setBackends] = useState<CoachBackendOption[]>(() =>
     initialBackendOptions({ mode: coachMode, piAvailable: runtimePiAvailable() }),
   );
   const [discoveryNotice, setDiscoveryNotice] = useState<string | null>(null);
-  // A transient availability failure must be recoverable without an app
-  // reload. The attempt nonce re-runs discovery on demand; the failure flag
-  // exposes the retry action only when discovery actually failed.
-  const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
-  const [discoveryFailed, setDiscoveryFailed] = useState(false);
   // A persisted run whose origin cannot be addressed in THIS session mode.
   // The v2 record (including its backend/origin) stays untouched: the user is
   // told to start the original connector instead of silently clearing it or
@@ -579,10 +485,8 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     capability: string | null;
     accessToken: string | null;
     backendId: CoachingBackendId | null;
-    /** Client that owns the run; cleanup must not consult a later mutable router. */
+    /** Client that owns the run; cleanup must not consult a later mutable client. */
     client: CoachRunClient | null;
-    /** Destination binding of the cloud run, captured for its cleanup. */
-    destinationBinding: string | null;
   }>({
     accountId: null,
     runId: null,
@@ -590,7 +494,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     accessToken: null,
     backendId: null,
     client: null,
-    destinationBinding: null,
   });
   // The in-flight restore's account-bound record, kept ONLY so an ambiguous
   // restore failure can be re-verified on an explicit retry without inventing
@@ -622,16 +525,14 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     const backendId = activeBackendRef.current;
     if (currentAccount === null || currentAccount === undefined) return;
     if (sessionId === null || runId === null || backendId === null) return;
-    const binding = isCloudBackend(backendId) ? cloudBindingRef.current : null;
     writeStoredCoachResume({
       version: 2,
       accountId: currentAccount,
       backendId,
-      origin: originFor(backendId),
+      origin: "local",
       sessionId,
       runId,
       lastSeq: lastConsumedRef.current,
-      ...(binding === null ? {} : { destination: binding.destination, issuer: binding.issuer }),
     });
   }, [accountId]);
 
@@ -644,16 +545,15 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
 
   /**
    * Pin every subsequent transport operation (bootstrap/read/replay/cancel) to
-   * one backend BEFORE the first request of the run. The router is mutated
-   * synchronously so an awaited callback cannot race a later selection.
+   * one backend BEFORE the first request of the run, synchronously so an
+   * awaited callback cannot race a later selection.
    */
   const pinBackend = useCallback(
     (backendId: CoachingBackendId) => {
       activeBackendRef.current = backendId;
-      if (!explicitClient) router.setActiveBackend(backendId);
       setActiveBackend(backendId);
     },
-    [explicitClient, router],
+    [],
   );
 
   const unpinBackend = useCallback(() => {
@@ -699,12 +599,12 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     if (accountId === null) return;
     if (backendPinnedNow()) return;
     const stored = readBackendPreference(accountId);
-    if (stored === null || (coachMode === "launcher" && stored === "cloud-default" && !cloudProxy)) return;
+    if (stored === null) return;
     setSelectionSource("preference");
     if (stored === selectedBackendRef.current) return;
     selectedBackendRef.current = stored;
     setSelectedBackend(stored);
-  }, [sharedPreferenceRevision, accountId, coachMode, backendPinnedNow, cloudProxy]);
+  }, [sharedPreferenceRevision, accountId, backendPinnedNow]);
 
   const selectBackend = useCallback(
     (backendId: CoachingBackendId): void => {
@@ -721,7 +621,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
   );
 
   const clearFold = useCallback(() => {
-    setRunConversationId(null);
     setSnapshot(null);
     setText("");
     setTools([]);
@@ -1019,45 +918,11 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       pendingRetryRef.current = null;
       restoreRecordRef.current = null;
       runIdRef.current = null;
-      // Bind the persisted record to the destination this run will use. The
-      // daemon independently refuses an unconfirmed custom destination; this
-      // binding is what stops a later destination change from replaying the
-      // run identifiers against a different host (#87). Resolve it BEFORE
-      // clearing an existing resume so a failed resolution does not lose it.
-      if (isCloudBackend(backendId) && cloudProxy) {
-        try {
-          const current = await readCloudDestination({ getAccessToken });
-          if (generationRef.current !== gen) return;
-          if (current.destination === null || current.issuer === null || current.binding === null) {
-            throw new ApiError({
-              code: "CLOUD_DESTINATION_UNAVAILABLE",
-              message:
-                "Cloud coaching has no configured server or account service. Configure it in Coach settings.",
-            });
-          }
-          cloudBindingRef.current = {
-            destination: current.destination,
-            issuer: current.issuer,
-            binding: current.binding,
-          };
-        } catch (caught) {
-          if (generationRef.current === gen) {
-            cloudBindingRef.current = null;
-            unpinBackend();
-            beginPhase("idle");
-            setError(friendlyCoachError(caught));
-          }
-          return;
-        }
-      } else {
-        cloudBindingRef.current = null;
-      }
       // Item 4: a fresh submit supersedes any persisted resume until the new
       // run is established below.
       clearStoredCoachResume();
       setBlockedResume(null);
       clearFold();
-      setRunConversationId(isCloudBackend(backendId) ? input.conversationId ?? null : null);
       setError(null);
       // Stable for this submission: reused by the explicit retry below, never
       // regenerated after network ambiguity. A fresh question mints a new key.
@@ -1102,7 +967,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
         const handle = { snapshotId: created.snapshotId, source: created.source, accountId: created.accountId };
         pendingRetryRef.current = {
           prompt: question,
-          ...(isCloudBackend(backendId) && input.conversationId !== undefined ? { conversationId: input.conversationId } : {}),
           filter,
           idempotencyKey,
           snapshotHandle: handle,
@@ -1116,7 +980,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
           submitted = await client.submitRun({
             sessionId,
             prompt: question,
-            ...(isCloudBackend(backendId) && input.conversationId !== undefined ? { conversationId: input.conversationId } : {}),
             idempotencyKey,
             snapshot: handle,
             ...localBackendSelection(backendId),
@@ -1153,7 +1016,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
           submitted = await client.submitRun({
             sessionId,
             prompt: question,
-            ...(isCloudBackend(backendId) && input.conversationId !== undefined ? { conversationId: input.conversationId } : {}),
             idempotencyKey,
             snapshot: handle,
             ...localBackendSelection(backendId),
@@ -1237,8 +1099,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       blocksFreshRun,
       clearFold,
       client,
-      cloudProxy,
-      getAccessToken,
       persistResume,
       pinBackend,
       unpinBackend,
@@ -1307,7 +1167,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       const submitted = await client.submitRun({
         sessionId,
         prompt: pending.prompt,
-        ...(pending.conversationId === undefined ? {} : { conversationId: pending.conversationId }),
         idempotencyKey: pending.idempotencyKey,
         snapshot: pending.snapshotHandle,
         ...localBackendSelection(pending.backendId),
@@ -1599,17 +1458,7 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       return;
     }
     const previousAccountId = accountRef.current;
-    const previousClient = prevClientRef.current ?? client;
-    const previousBackend = activeBackendRef.current;
-    // `previousClient` may be the mutable router, whose active backend can be
-    // changed by a later selection. Capture the leaf transport that owns the
-    // run so cleanup can never be redirected.
-    const cleanupClient =
-      previousClient === router && previousBackend !== null
-        ? isCloudBackend(previousBackend)
-          ? cloudClient
-          : localClient
-        : previousClient;
+    const cleanupClient = prevClientRef.current ?? client;
     const captured = accountTokenRef.current;
     accountRef.current = accountId;
     generationRef.current += 1;
@@ -1633,12 +1482,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     lastConsumedRef.current = -1;
     pendingRetryRef.current = null;
     restoreRecordRef.current = null;
-    // Capture the binding before clearing it: the old run's cancellation is
-    // dispatched with the destination it started against, not whatever the
-    // next account selects. The cloud client reads this ref synchronously when
-    // it builds a request, so it must be passed explicitly.
-    const previousCloudBinding = cloudBindingRef.current?.binding ?? null;
-    cloudBindingRef.current = null;
     // The old account's resume ids must never restore under the new account.
     // A null -> A transition (sign-in) is not a switch away from a known
     // account, so a same-account resume is left for the restore effect; the
@@ -1652,18 +1495,14 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     const previousCapability = cleanupClient.capabilitySnapshot();
     cleanupClient.discardCredentials();
     const previousToken = captured.accountId === previousAccountId ? captured.token : null;
-    // A cloud run carries no capability, so its teardown is authorized by the
-    // captured bearer only. `cleanupClient` is the account-bound leaf that
-    // already pins the run's backend; a later mutable selection/router must not
-    // redirect this cleanup.
-    const previousWasCloud = previousBackend !== null && isCloudBackend(previousBackend);
-    if (previousCapability !== null || (previousWasCloud && previousToken !== null)) {
+    // `cleanupClient` is the account-bound client that already pins the run's
+    // backend; a later mutable selection must not redirect this cleanup.
+    if (previousCapability !== null) {
       if (runId !== null) {
         void cleanupClient
           .cancelRun(runId, undefined, {
             capability: previousCapability,
             accessToken: previousToken,
-            ...(previousCloudBinding === null ? {} : { destinationBinding: previousCloudBinding }),
           })
           .catch(() => undefined);
       }
@@ -1680,7 +1519,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       accessToken: null,
       backendId: null,
       client: null,
-      destinationBinding: null,
     };
     // Adopt the new identity's client + live bearer for the next switch.
     prevClientRef.current = client;
@@ -1689,14 +1527,13 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     // with no pin and no inherited discovery result.
     unpinBackend();
     explicitlySelected.current = false;
-    const nextDefault = defaultCoachBackend({ mode: coachMode, accountId, guest: user?.isAnonymous !== false, cloudProxy });
+    const nextDefault = defaultCoachBackend({ mode: coachMode, accountId });
     selectedBackendRef.current = nextDefault;
     setSelectedBackend(nextDefault);
     setSelectionSource(nextDefault === null ? "none" : "preference");
     setBackends(initialBackendOptions({ mode: coachMode, piAvailable: runtimePiAvailable() }));
     discoveryKeyRef.current = null;
     setDiscoveryNotice(null);
-    setDiscoveryFailed(false);
     setBlockedResume(null);
     clearFold();
     beginPhase("idle");
@@ -1705,12 +1542,8 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     beginPhase,
     clearFold,
     client,
-    cloudClient,
     coachMode,
     getAccessToken,
-    isGuest,
-    localClient,
-    router,
     unpinBackend,
   ]);
 
@@ -1724,20 +1557,11 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     retained.runId = runIdRef.current;
     const active = activeBackendRef.current;
     retained.backendId = active;
-    // Capture the LEAF transport that owns this account/run. Teardown must not
-    // consult a later mutable router or `clientRef.current`, which an account
-    // switch or selection change could have redirected.
+    // Capture the client that owns this account/run. Teardown must not consult
+    // a later mutable client or `clientRef.current`, which an account switch or
+    // selection change could have redirected.
     if (active !== null) {
-      retained.client = explicitClient
-        ? client
-        : isCloudBackend(active)
-          ? cloudClient
-          : localClient;
-      retained.destinationBinding = isCloudBackend(active)
-        ? cloudBindingRef.current?.binding ?? null
-        : null;
-    } else {
-      retained.destinationBinding = null;
+      retained.client = explicitClient ? client : localClient;
     }
     const ownerClient = retained.client ?? client;
     const capability = ownerClient.capabilitySnapshot();
@@ -1754,24 +1578,16 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       capability,
       accessToken,
       runId,
-      backendId,
       client: cleanupClient,
-      destinationBinding,
     } = retainedLogoutRef.current;
-    const isCloudRun = backendId !== null && isCloudBackend(backendId);
-    // A local capability is mandatory for the local transport; a cloud run is
-    // cleaned up with its captured bearer and has no capability at all.
-    if (capability === null && !(isCloudRun && accessToken !== null)) return;
+    // A capability is mandatory for the local transport.
+    if (capability === null) return;
     if (cleanupClient === null) return;
-    // `cleanupClient` was captured from the account/backend that owns the run.
-    // Never route this through a later mutable active client/router.
+    // `cleanupClient` was captured from the account that owns the run. Never
+    // route this through a later mutable active client.
     if (runId !== null) {
       void cleanupClient
-        .cancelRun(runId, undefined, {
-          capability,
-          accessToken,
-          ...(destinationBinding === null ? {} : { destinationBinding }),
-        })
+        .cancelRun(runId, undefined, { capability, accessToken })
         .catch(() => undefined);
     }
     void cleanupClient.logout({ capability, accessToken }).catch(() => undefined);
@@ -1826,33 +1642,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
   const runRestore = useCallback(
     async (gen: number, record: CoachResumeRecord): Promise<void> => {
       try {
-        if (isCloudBackend(record.backendId) && cloudProxy) {
-          // Verify the CURRENT destination BEFORE reading the run. A daemon
-          // failure here is ambiguous (retry), not proof the run is gone.
-          const current = await readCloudDestination({ getAccessToken });
-          if (generationRef.current !== gen) return;
-          const block = cloudResumeBlockMessage(record, current);
-          if (block !== null) {
-            restoreRecordRef.current = null;
-            restoreCompletedRef.current = accountId;
-            cloudBindingRef.current = null;
-            setBlockedResume({ backendId: record.backendId, message: block });
-            unpinBackend();
-            beginPhase("idle");
-            return;
-          }
-          if (current.destination === null || current.issuer === null || current.binding === null) {
-            throw new ApiError({
-              code: "CLOUD_DESTINATION_UNAVAILABLE",
-              message: "The cloud server binding could not be verified.",
-            });
-          }
-          cloudBindingRef.current = {
-            destination: current.destination,
-            issuer: current.issuer,
-            binding: current.binding,
-          };
-        }
         if (!client.isBootstrapped) await client.bootstrap();
         if (generationRef.current !== gen) return;
         const session = await client.readSession(record.sessionId);
@@ -1879,9 +1668,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
         restoreCompletedRef.current = accountId;
         sessionIdRef.current = session.id;
         runIdRef.current = read.run.id;
-        // The server verifies account ownership and supplies this association;
-        // never trust an unverified conversation id from browser storage.
-        setRunConversationId(isCloudBackend(record.backendId) ? read.run.conversationId ?? null : null);
         // Migrate/refresh the v2 record with the verified ids, origin, and
         // cursor. Replay always comes from this record, not the selector.
         persistResume();
@@ -1937,8 +1723,6 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       attachStream,
       beginPhase,
       client,
-      cloudProxy,
-      getAccessToken,
       persistResume,
       unpinBackend,
     ],
@@ -2004,21 +1788,16 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       restoreCompletedRef.current = accountId;
       return;
     }
-    // A plain browser cannot address a local launcher run. Keep the v2 record
-    // (backend/origin included) and tell the user to start the original
-    // connector; never clear it or replay it through the current/cloud backend.
-    if (!isBackendSupportedInMode(record.backendId, coachMode, cloudProxy)) {
+    // A non-launcher session cannot address a local launcher run. Keep the v2
+    // record (backend/origin included) and tell the user to start the original
+    // connector; never clear it or replay it through another backend.
+    if (!isBackendSupportedInMode(record.backendId, coachMode)) {
       restoreCompletedRef.current = accountId;
-      const localRun = !isCloudBackend(record.backendId);
       setBlockedResume({
         backendId: record.backendId,
-        message: localRun
-          ? `A saved run belongs to ${resumeBackendName(
-              record.backendId,
-            )}, which is unavailable in this browser session. Start the original local connector with \`agent-fit-trace start\` on the machine that owns the run to resume it. Its saved resume was kept and it was not replayed through another backend.`
-          : `A saved run belongs to ${resumeBackendName(
-              record.backendId,
-            )}, which is unavailable in this session. Start the cloud-enabled app to resume it. Its saved resume was kept and it was not replayed through another backend.`,
+        message: `A saved run belongs to ${resumeBackendName(
+          record.backendId,
+        )}, which is unavailable in this session. Start the original local connector with \`agent-fit-trace start\` on the machine that owns the run to resume it. Its saved resume was kept and it was not replayed through another backend.`,
       });
       return;
     }
@@ -2036,36 +1815,20 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
   }, [accountId, canOperate, coachMode, startRestore]);
 
   /**
-   * Retry backend availability after a transient discovery failure. Bounded by
-   * construction: one re-run per explicit click, never an unbounded background
-   * retry loop. The identity key is cleared so the discovery effect re-runs.
-   */
-  const retryBackendDiscovery = useCallback((): void => {
-    discoveryKeyRef.current = null;
-    setDiscoveryNotice(null);
-    setDiscoveryAttempt((current) => current + 1);
-  }, []);
-
-  /**
-   * Discover the backends this session may choose from. Launcher mode asks the
-   * local capability route (falling back to the legacy local-pi option); plain
-   * browser mode asks the shared cloud capability route for FORMAL accounts
-   * only. Guests and unverified identities never issue a cloud request.
+   * Discover the local backends this session may choose from. Launcher mode asks
+   * the local capability route (falling back to the legacy local-pi option).
    */
   // `revision` is part of the key on purpose: it is bumped whenever the shared
   // discovery provider publishes a new snapshot (including a rescan from the
   // settings page). Without it this key would not change on a rescan, and Coach
   // would keep offering a backend that settings had just found available.
-  const discoveryKey = `${coachMode}:${accountId ?? "none"}:${
-    isGuest ? "guest" : identityUnverified ? "unverified" : "formal"
-  }:${cloudProxy ? "cloud" : "local"}:${sharedDiscoveryRevision}`;
+  const discoveryKey = `${coachMode}:${accountId ?? "none"}:${sharedDiscoveryRevision}`;
   // A provider-owned list is authoritative when present: it is the result of
   // the ONE bootstrap in the app, and re-running discovery here would cache a
   // second, independently stale list (a rescan in settings then updated the
   // provider while Coach kept rendering the old entries).
   useEffect(() => {
     if (sharedBackends === null) return;
-    if (coachMode === "browser") return;
     setBackends([...sharedBackends]);
     if (coachMode === "launcher" && !backendPinnedNow() && !explicitlySelected.current) {
       const choice = preferredBackendChoice({
@@ -2073,126 +1836,72 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
         defaultId: sharedDefaultBackend,
         defaultSource: sharedDefaultSource,
         options: sharedBackends,
-        cloudProxy,
       });
       selectedBackendRef.current = choice.backendId;
       setSelectedBackend(choice.backendId);
       setSelectionSource(choice.source);
     }
     setDiscoveryNotice(null);
-    setDiscoveryFailed(false);
     // Nothing else to do: the provider already ran the probe sequence.
     discoveryKeyRef.current = discoveryKey;
-  }, [sharedBackends, sharedDefaultBackend, sharedDefaultSource, coachMode, accountId, backendPinnedNow, discoveryKey, cloudProxy]);
+  }, [sharedBackends, sharedDefaultBackend, sharedDefaultSource, coachMode, accountId, backendPinnedNow, discoveryKey]);
 
   useEffect(() => {
     if (!canOperate) return;
     // The provider owns discovery when mounted; the block above mirrors it.
-    if (sharedBackends !== null && coachMode !== "browser") return;
+    if (sharedBackends !== null) return;
     if (accountRef.current !== accountId) return;
     if (coachMode === "explicit") return;
     if (discoveryKeyRef.current === discoveryKey) return;
     discoveryKeyRef.current = discoveryKey;
     const key = discoveryKey;
-    if (coachMode === "browser" && (isGuest || identityUnverified)) {
-      // No cloud request: a guest can only be told how to run a local coach.
-      setBackends([]);
-      setDiscoveryNotice(null);
-      setDiscoveryFailed(false);
-      return;
-    }
     let cancelled = false;
     void (async (): Promise<void> => {
       try {
-        if (coachMode === "browser") {
-          const capabilities = await cloudClient.readCapabilities();
-          if (cancelled) return;
-          setBackends([cloudOptionFromCapabilities(capabilities)]);
-        } else {
-          if (!client.isBootstrapped) await client.bootstrap();
-          if (cancelled) return;
-          const discovery = await localClient.discoverBackends();
-          if (cancelled) return;
-          const piAvailable = runtimePiAvailable();
-          const discoveredOptions = discovery.backends.map((descriptor) => {
-              if (descriptor.backendId !== "local-pi" || piAvailable !== false) {
-                return descriptorToOption(descriptor);
-              }
-              // The launcher says local coaching cannot run. Prefer the
-              // SERVER's reason: it distinguishes a missing pi CLI from a
-              // missing/broken extension, and only the former is fixed by
-              // installing pi. Falling back to `localPiOption(false)` here
-              // would flatten both into "install pi" — wrong advice for a
-              // packaged build whose extension is the actual problem.
-              const option = descriptorToOption(descriptor);
-              if (option.available === false && option.unavailableReason !== undefined) {
-                return option;
-              }
-              return localPiOption(false);
-            });
-          // The daemon's LOCAL discovery reports cloud-default as unavailable;
-          // the proxy's hosted capabilities are authoritative in this mode.
-          const localOptions = cloudProxy
-            ? discoveredOptions.filter((option) => option.id !== "cloud-default")
-            : discoveredOptions;
-          let options = localOptions;
-          // The daemon's cloud proxy adds the hosted coach to launcher mode.
-          // Ask only for a verified formal account; a failure leaves local
-          // coaching untouched and shows the cloud reason.
-          if (cloudProxy && !isGuest && !identityUnverified) {
-            try {
-              const capabilities = await cloudClient.readCapabilities();
-              if (cancelled) return;
-              options = [...localOptions, cloudOptionFromCapabilities(capabilities)];
-            } catch (caught) {
-              if (cancelled) return;
-              options = [
-                ...localOptions,
-                unavailableCloudOption(
-                  `Cloud availability could not be verified (${friendlyCoachError(caught)}). Cloud coaching stays off.`,
-                ),
-              ];
+        if (!client.isBootstrapped) await client.bootstrap();
+        if (cancelled) return;
+        const discovery = await localClient.discoverBackends();
+        if (cancelled) return;
+        const piAvailable = runtimePiAvailable();
+        const options = discovery.backends.map((descriptor) => {
+            if (descriptor.backendId !== "local-pi" || piAvailable !== false) {
+              return descriptorToOption(descriptor);
             }
-          }
-          if (coachMode === "launcher" && !backendPinnedNow() && !explicitlySelected.current) {
-            const choice = preferredBackendChoice({
-              preference: accountId === null ? null : readBackendPreference(accountId),
-              defaultId: discovery.defaultBackendId ?? null,
-              defaultSource: discovery.defaultBackendSource,
-              options,
-              cloudProxy,
-            });
-            selectedBackendRef.current = choice.backendId;
-            setSelectedBackend(choice.backendId);
-            setSelectionSource(choice.source);
-          }
-          setBackends(options);
+            // The launcher says local coaching cannot run. Prefer the
+            // SERVER's reason: it distinguishes a missing pi CLI from a
+            // missing/broken extension, and only the former is fixed by
+            // installing pi. Falling back to `localPiOption(false)` here
+            // would flatten both into "install pi" — wrong advice for a
+            // packaged build whose extension is the actual problem.
+            const option = descriptorToOption(descriptor);
+            if (option.available === false && option.unavailableReason !== undefined) {
+              return option;
+            }
+            return localPiOption(false);
+          });
+        if (coachMode === "launcher" && !backendPinnedNow() && !explicitlySelected.current) {
+          const choice = preferredBackendChoice({
+            preference: accountId === null ? null : readBackendPreference(accountId),
+            defaultId: discovery.defaultBackendId ?? null,
+            defaultSource: discovery.defaultBackendSource,
+            options,
+          });
+          selectedBackendRef.current = choice.backendId;
+          setSelectedBackend(choice.backendId);
+          setSelectionSource(choice.source);
         }
+        setBackends(options);
         if (cancelled) return;
         setDiscoveryNotice(null);
-        setDiscoveryFailed(false);
       } catch (caught) {
         if (cancelled) return;
-        if (coachMode === "browser") {
-          setBackends([
-            unavailableCloudOption("Cloud availability could not be verified; cloud coaching stays off."),
-          ]);
-          setDiscoveryNotice(
-            `Cloud availability could not be verified (${friendlyCoachError(caught)}). Cloud coaching stays off.`,
-          );
-          // A transient failure must not disable cloud until reload: surface a
-          // bounded, explicit retry instead of a dead end.
-          setDiscoveryFailed(true);
-        } else {
-          // Keep the already-truthful local default instead of inventing a
-          // backend: the launcher already published whether pi is present.
-          setDiscoveryNotice(
-            `Backend discovery failed (${friendlyCoachError(
-              caught,
-            )}). Showing the local pi default.`,
-          );
-          setDiscoveryFailed(false);
-        }
+        // Keep the already-truthful local default instead of inventing a
+        // backend: the launcher already published whether pi is present.
+        setDiscoveryNotice(
+          `Backend discovery failed (${friendlyCoachError(
+            caught,
+          )}). Showing the local pi default.`,
+        );
       }
     })();
     return () => {
@@ -2205,14 +1914,9 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     accountId,
     canOperate,
     client,
-    cloudClient,
-    coachMode,
-    discoveryAttempt,
-    discoveryKey,
-    cloudProxy,
-    identityUnverified,
-    isGuest,
     localClient,
+    coachMode,
+    discoveryKey,
   ]);
 
   // Unmount (ordinary navigation, refresh, or logout) detaches the stream,
@@ -2253,21 +1957,13 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
       : (backends.find((option) => option.id === selectedBackend) ?? null);
   const isBackendPinned = backendPinnedNow();
   // Ask is offered only for an explicitly chosen, AVAILABLE backend. There is
-  // no implicit default: the cloud is opt-in and a guest has no cloud option.
+  // no implicit default.
   const canAsk =
     status === "signed-in" &&
     accountId !== null &&
     selectedOption !== null &&
     selectedOption.available;
   const backendNotice = useMemo((): string | null => {
-    if (coachMode === "browser") {
-      if (isGuest) {
-        return "Cloud coaching requires a formal account. Guests can use their own local coach only: install pi, then run `agent-fit-trace start` on this machine.";
-      }
-      if (identityUnverified) {
-        return "Cloud coaching is unavailable until your account identity is verified.";
-      }
-    }
     if (discoveryNotice !== null) return discoveryNotice;
     if (selectedOption === null) {
       return null;
@@ -2275,31 +1971,20 @@ export function useCoachSession({ client: clientProp }: { client?: CoachRunClien
     if (!selectedOption.available) {
       return selectedOption.unavailableReason?.message ?? "The selected coach backend is unavailable.";
     }
-    if (coachMode === "browser" && selectedOption.location === "cloud") {
-      return "Cloud coaching is selected for the next run. It uses your cloud coaching credits.";
-    }
     return null;
-  }, [coachMode, discoveryNotice, identityUnverified, isGuest, selectedOption]);
-  // Only a failed browser discovery offers the bounded retry; guests and
-  // unverified identities make no cloud request at all.
-  const canRetryBackendDiscovery = coachMode === "browser" && discoveryFailed;
+  }, [discoveryNotice, selectedOption]);
   return {
     phase,
     mode: coachMode,
-    isGuest,
-    identityUnverified,
     backends,
     selectedBackend,
     selectionSource,
-    runConversationId,
     // The run's own backend, exposed only while it is pinned (active,
     // unresolved, restoring, cancelling, or awaiting a same-key retry).
     activeBackend: isBackendPinned ? activeBackend : null,
     isBackendPinned,
     canAsk,
     backendNotice,
-    canRetryBackendDiscovery,
-    retryBackendDiscovery,
     blockedResume,
     selectBackend,
     // Every button capability is DERIVED from the single phase plus the live

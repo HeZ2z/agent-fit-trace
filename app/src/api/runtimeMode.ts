@@ -103,7 +103,6 @@ interface RuntimeHolder {
     mode?: unknown;
     coaching?: unknown;
     piAvailable?: unknown;
-    cloud?: unknown;
   };
 }
 
@@ -183,10 +182,10 @@ export function isHttpModeActive(buildMode?: string): boolean {
 }
 
 /**
- * True only when the launcher runtime explicitly enables same-origin
- * coaching (`window.__FIT_TRACE_RUNTIME.coaching === "same-origin"`).
- * Anything else — missing, misspelled, or a future cloud value — stays
- * disabled so the App never shows a fake cloud coach.
+ * True only when the launcher/daemon runtime explicitly enables same-origin
+ * local coaching (`window.__FIT_TRACE_RUNTIME.coaching === "same-origin"`).
+ * Anything else — missing or misspelled — stays disabled so the App never
+ * shows a coaching surface the runtime does not own.
  */
 export function isCoachingEnabled(): boolean {
   return runtimeCoachingOverride() === "same-origin";
@@ -194,12 +193,12 @@ export function isCoachingEnabled(): boolean {
 
 /**
  * True when the Coach screen/nav should be reachable at all: the launcher's
- * same-origin local-coaching flag OR a valid authenticated HTTP deployment.
- * Being visible never means a backend is available — guests get local install
- * instructions and formal accounts must explicitly opt into cloud credits.
+ * same-origin local-coaching flag. Being visible never means a backend is
+ * available — the UI shows the server's per-backend availability and install
+ * guidance instead.
  */
 export function isCoachVisible(): boolean {
-  return isCoachingEnabled() || isHttpModeActive();
+  return isCoachingEnabled();
 }
 
 /**
@@ -211,17 +210,4 @@ export function isCoachVisible(): boolean {
 export function runtimePiAvailable(): boolean | null {
   const value = runtimeHolder().__FIT_TRACE_RUNTIME?.piAvailable;
   return typeof value === "boolean" ? value : null;
-}
-
-/**
- * True only when the daemon runtime says it has a reviewed cloud proxy to an
- * approved hosted destination (`window.__FIT_TRACE_RUNTIME.cloud === true`).
- *
- * This is a TRANSPORT capability, never entitlement: the hosted capabilities
- * route still decides whether the signed-in account may start a run. The old
- * launcher does not set it, so its cloud path stays exactly as unavailable as
- * before.
- */
-export function isCloudCoachingProxied(): boolean {
-  return runtimeHolder().__FIT_TRACE_RUNTIME?.cloud === true;
 }

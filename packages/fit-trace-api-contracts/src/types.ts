@@ -107,8 +107,8 @@ export interface AuthPrincipal {
    * (or this principal came from a verifier that cannot classify it). It is
    * deliberately not inferred from a missing email, request body, client
    * cache, or user metadata. Account-only capabilities must treat both
-   * `true` and `undefined` as ineligible; cloud policy and quotas are owned by
-   * the sibling identity slice, not by a helper here.
+   * `true` and `undefined` as ineligible; policy is owned by the identity
+   * layer, not by a helper here.
    */
   isAnonymous?: boolean;
 }

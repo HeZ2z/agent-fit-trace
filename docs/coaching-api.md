@@ -1,16 +1,15 @@
-# Coaching API (implemented: local loopback and hosted cloud routes)
+# Coaching API (local loopback)
 
 Implemented by `server/coaching/coachingServer.ts` + `server/coaching/coachingService.ts`,
 shaped by `@agent-fit-trace/api-contracts` (`src/coaching.ts`).
-The local service is loopback-only. The source-run launcher (`agent-fit-trace start`,
-see [`local-launcher.md`](local-launcher.md)) serves it on the same origin as the
-App shell and data proxy, and the App's Coach screen consumes it. Gated local
-Codex/OpenCode adapters are registered by the launcher but report availability
-only with positive tool-isolation evidence; Codex stays unavailable until
-built-in tool isolation can be proven. Durable hosted cloud coaching has
-separate `/api/v1/coaching/cloud/*` routes and a separate outbox worker (see the
-ADR and deployment docs); this document covers the local server plus the shared
-event/run semantics the cloud routes also use.
+The service is loopback-only. The source-run launcher (`agent-fit-trace start`,
+see [`local-launcher.md`](local-launcher.md)) and the standalone local daemon
+(`docs/local-daemon.md`) serve it on the same origin as the App shell and data
+plane, and the App's Coach screen consumes it. Local Codex is admitted under
+the read-only sandbox gate of ADR 0007 when the installed app-server exposes
+the `item/tool/call` flow; OpenCode reports availability only with positive
+tool-isolation evidence and remains unavailable in this build. This document
+covers the local server and its event/run semantics.
 
 Related contract: [`api-contract.md`](api-contract.md) (workout/analysis/plan shapes and envelopes).
 
@@ -62,77 +61,38 @@ requests without `Origin` still require both credentials.
 | `GET` | `/coaching/capabilities` | — | `200` versioned backend/capability discovery |
 | `GET` | `/public-config` | public, no token | `200 { supabaseUrl, supabasePublishableKey }` (secret keys never served) |
 
-### Daemon cloud destination (desktop only)
-
-The standalone daemon mounts a device-local destination setting next to the
-proxied cloud surface. These routes are local configuration, not hosted cloud
-coaching: they are never forwarded upstream, and they require a verified formal
-account.
-
-| Method | Path | Purpose |
-| ------ | ---- | ------- |
-| `GET` | `/api/v1/coaching/cloud/destination` | current source (official/user/unset/invalid), canonical destination, host, issuer, opaque destination binding, and this principal's consent state |
-| `POST` | `/api/v1/coaching/cloud/destination/preview` | `{ address }` → `{ ok, destination, host, official, issuerCompatible, error? }`; no state change and no bearer to the candidate |
-| `PUT` | `/api/v1/coaching/cloud/destination` | `{ address, confirmHost }` → saves the canonical destination and this principal's consent after re-validating the issuer |
-| `DELETE` | `/api/v1/coaching/cloud/destination` | removes the user setting and every consent, falling back to the build default |
-
-Accepted addresses are HTTPS with exactly the `/api/v1` path. The proxy's SSRF,
-redirect and DNS-pinning rules apply to the preview's public-config read and to
-every proxied request. A custom destination must publish the same
-`supabaseUrl` at `/api/v1/public-config` as this daemon; otherwise it is refused
-with `CLOUD_DESTINATION_ISSUER_INCOMPATIBLE`. Consent is per principal and
-bound to the canonical destination and issuer; a destination change clears all
-consents. Run-scoped proxy requests (`sessions`, `snapshots`, `runs`) must echo
-the status `binding`; a mismatch after a destination change is
-`409 CLOUD_DESTINATION_CHANGED`, so an established run is never redirected to
-another host. See [`local-daemon.md`](local-daemon.md) "Cloud coaching proxy".
-
 ### Backend capability discovery
 
 `GET /coaching/capabilities` returns the versioned discovery payload defined in
 `packages/fit-trace-api-contracts/src/coaching.ts`. It is authenticated like
 every other coaching route, and every field is server-derived: the browser
-cannot assert availability, entitlement, or quota.
+cannot assert availability or capability.
 
 - `discoveryVersion` versions this payload; `protocolVersion` still describes
   the event-line format; each backend carries its own `capabilityVersion`.
-- All known backends are listed (`local-pi`, `local-codex`, `local-opencode`,
-  `cloud-default`). An unavailable backend includes an
-  `unavailableReason { code, message }`; an available one omits it.
-- `local-pi` is available when the launcher registers it. `local-codex`
-  reports `builtin-isolation-unproven`; `local-opencode` reports
-  `plugin-isolation-unproven` unless an operator/fixture isolation verifier
+- All known backends are listed (`local-pi`, `local-codex`, `local-opencode`).
+  An unavailable backend includes an `unavailableReason { code, message }`; an
+  available one omits it.
+- `local-pi` is available when the launcher registers it. `local-codex` is
+  admitted under the read-only sandbox gate of ADR 0007 when the installed
+  app-server exposes the `item/tool/call` flow (built-in file reads remain
+  possible; writes and network are denied). `local-opencode` reports
+  `plugin-isolation-unproven` unless positive `isolationVerified` evidence
   proves the wildcard-deny/plugin-only surface. No production verifier is wired
-  in this build. A Codex
-  app-server that exposes `dynamicTools` is still not enough: dynamic tools are
-  additive and leave built-in shell/file/network/MCP/hook/plugin tools
-  available. Until the installed version provides a verifiable way to exclude
-  that entire inventory, `local-codex` stays unavailable with
-  `builtin-isolation-unproven`.
+  in this build.
 - `productReplay` remains `false` in local discovery. The launcher keeps a
   durable local journal for restart and idempotency safety, but restart replay
   is not yet advertised as a capability guarantee; the contract promises only
   in-process replay.
-- `cloud-default` is available only when all of the following hold: the caller
-  has a server-verified formal account (`isAnonymous: false`), the server has
-  cloud quota configured, a provider is configured, and a cloud adapter is
-  registered. The remaining budget must be able to reserve one configured run:
-  `tokensRemaining >= perRunTokenBudget` with a positive `perRunTokenBudget`.
-  `tokensRemaining` is server-computed NET of `tokensReserved`; clients must
-  not subtract the reserve a second time. A positive balance below the run
-  budget is reported unavailable (`quota-exhausted`) rather than advertised as
-  a usable run. Missing identity, a guest account, or missing configuration
-  fails closed. Guests may use their own local agent only.
 - Capabilities stay conservative: pi advertises `nativeContinuation: true` and
   `cancelConfirmation: "process-exit"`; engines that have not proven their
   native handle or isolation semantics advertise `false`/`"unsupported"`.
 
 Run selection follows the same matrix: `local-pi`/`pi`, `local-codex`/`codex`,
-`local-opencode`/`opencode`, `cloud-default`/`hosted-sdk`. A v1 request that
-omits both `backendId` and `runtimeId` resolves to `local-pi`; it never maps to
-cloud. Naming both fields requires an exact match. The backend is pinned on the
-run and is part of the idempotency comparison. The full rationale and provider
-constraints are in
+`local-opencode`/`opencode`. A v1 request that omits both `backendId` and
+`runtimeId` resolves to `local-pi`. Naming both fields requires an exact match.
+The backend is pinned on the run and is part of the idempotency comparison. The
+full rationale and adapter constraints are in
 [`adr/0001-agent-execution-backends.md`](adr/0001-agent-execution-backends.md).
 
 Snapshots are read-only handles: the client sends only
@@ -239,18 +199,6 @@ an explicit `run_error` (`EVENT_CAP`) followed by the terminal; both still fit
 the reserved headroom. Both sides size frames with the same
 `encodeCoachingEventFrame`/`coachingEventFrameBytes` helper, so the framing +
 size rule lives in one place.
-
-Cloud event GETs stream stored frames as they appear, each response bounded by
-the same stream budgets. A response ends at the terminal, the page deadline or
-the byte cap; any non-terminal end (including a deadline page) is a NORMAL page
-boundary, not a disconnect. The cloud client incrementally folds the response
-and automatically GETs the same run from the consumed cursor + 1 using
-abortable bounded backoff, within a bounded tail time budget. It never repeats
-the run POST. Only a transport/HTTP failure or tail-budget expiry is surfaced
-as a disconnect (keeping the run id, backend, and resume refs for an explicit
-reconnect). The hosted handler no longer accumulates frames into one buffered
-body; the Vercel adapter pipes its response stream, and the desktop daemon's
-proxy pipes that response through with backpressure and abort propagation.
 
 ## App client lifecycle (single account-level owner)
 

@@ -87,10 +87,6 @@ function serviceRoleJwt(): string {
 
 const DEPLOYED_FUNCTION_WRAPPERS = {
   "router.mjs": "../../build/server/vercel.mjs",
-  "coaching/cloud/[...path].mjs": "../../../../build/server/vercel.mjs",
-  "coaching/cloud/conversations/[...path].mjs": "../../../../../build/server/vercel.mjs",
-  "coaching/cloud/runs/[...path].mjs": "../../../../../build/server/vercel.mjs",
-  "coaching/cloud/sessions/[...path].mjs": "../../../../../build/server/vercel.mjs",
 } as const;
 
 test("vercel adapter: deployed wrappers use the shared adapter", async () => {
@@ -120,7 +116,7 @@ test("data rewrites cannot override original paths or introduce unlisted routes"
   const original = new URL("https://example.test/api/v1/workouts?__fit_trace_route=public-config");
   applyDataRouteRewrite(original);
   assert.equal(original.pathname, "/api/v1/workouts");
-  for (const value of ["coaching/cloud/runs", "../public-config", "imports/%2fsecret"]) {
+  for (const value of ["coaching/runs", "../public-config", "imports/%2fsecret"]) {
     const url = new URL("https://example.test/api/v1/router");
     applyDataRouteRewrite(url, { __fit_trace_route: value });
     assert.equal(url.pathname, "/api/v1/router");

@@ -646,8 +646,7 @@ export class CoachingClient {
   /**
    * Versioned, server-derived backend/capability discovery for this account.
    * Availability is never asserted by the browser. The launcher may return
-   * local-pi plus other local adapters; cloud eligibility is informational
-   * here (the shared cloud routes are reached by their own client).
+   * local-pi plus other local adapters.
    */
   async discoverBackends(refresh = false): Promise<CoachingCapabilityDiscovery> {
     return this.request(
@@ -709,7 +708,6 @@ export class CoachingClient {
     cleanup?: {
       accessToken?: string | null;
       capability?: string | null;
-      destinationBinding?: string | null;
     },
   ): Promise<CancelCoachingRunResult> {
     assertNonBlankId(runId, "runId");

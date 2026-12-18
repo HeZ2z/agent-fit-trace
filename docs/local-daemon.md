@@ -16,7 +16,7 @@ see [`local-launcher.md`](local-launcher.md)) so the documented launcher
 contract is not broken. The two coexist during the transition; with app
 guest mode shipped (#39), `start` is being reduced to a foreground alias
 of the daemon (spawn + open browser), with the upstream proxy behavior
-remaining selectable by flag until the cloud path migrates.
+remaining selectable by flag.
 
 ## Command
 
@@ -59,7 +59,6 @@ Behavior:
 | --- | --- |
 | `FIT_TRACE_DATA_DIR` | Data directory override (default `~/.fit-trace/data`). |
 | `SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY` (or `SUPABASE_ANON_KEY`) | Optional. When both are set (and the URL is http(s), the key is not a secret/service-role key), any bearer other than the local daemon token is verified against that Supabase project. Unset/invalid → the daemon serves the pure guest plane and login attempts fail closed. |
-| `FIT_TRACE_CLOUD_API_BASE_URL` | Optional. The build/operator default **HTTPS** hosted API base ending in exactly `/api/v1`. With a Supabase project configured, the daemon proxies `/api/v1/coaching/cloud/*` to the effective destination with the caller's own account bearer. A verified formal account may override it with a device-local setting; see "Cloud coaching proxy". Unset/invalid without a user setting keeps cloud coaching visibly unavailable with an actionable reason. |
 
 Flags `--port`, `--data`, and `--dist` override the corresponding values.
 
@@ -107,8 +106,7 @@ login flow scopes snapshots and coaching to the same principal.
   snapshot — never at the principal database.
 - App shell (only with a built dist): static files, SPA fallback for app
   routes, and the `/fit-trace-runtime.js` same-origin bootstrap
-  (`mode: "http"`, `coaching: "same-origin"`, `piAvailable`, and
-  `cloud: true` only when the cloud proxy is configured). `/api/*`
+  (`mode: "http"`, `coaching: "same-origin"`, `piAvailable`). `/api/*`
   and `/assets/*` are never the shell; `/api/*` paths outside `/api/v1`
   are 404. All routes require an exact `Host: 127.0.0.1:<port>` and an
   exact same-origin `Origin` when one is sent; nothing credential-bearing
@@ -304,101 +302,16 @@ Two packaging facts that will bite the next person:
   (Some tooling exports it session-wide; unset it when launching the app
   manually.)
 
-### Cloud coaching proxy
-
-When a Supabase project is configured, the daemon mounts the public cloud
-surface at the SAME loopback origin. The destination is resolved per request:
-
-1. a device-local user setting in `<dataDir>/cloud-destination.json`;
-2. otherwise the build/operator default `FIT_TRACE_CLOUD_API_BASE_URL`;
-3. otherwise unset, which reports `CLOUD_DESTINATION_UNCONFIGURED` and keeps
-   cloud coaching visibly off.
-
-- `/api/v1/coaching/cloud/*` is forwarded to
-  `<destination>/coaching/cloud/*` with the caller's own account bearer. The
-  local guest bearer is refused before any request, and the proxy only accepts
-  a verified formal account (the hosted route still makes the authoritative
-  entitlement/quota decision).
-- Every destination is canonical: HTTPS, no credentials/query/fragment, and
-  exactly the `/api/v1` path. `http://` is rejected, including loopback; a
-  self-hosted server on the same machine is not supported. A stored file that
-  is malformed, non-canonical, or names the wrong consent destination fails
-  closed; the daemon never silently falls back to the official server.
-- A user-entered destination requires an explicit confirmation naming its host.
-  Consent is stored per principal and bound to the canonical destination and
-  the daemon's account-service issuer. Changing the destination clears every
-  prior consent; the confirming account gets a fresh one in the same atomic
-  write. Another account on the same device sees `consent: required` and cannot
-  send its bearer until it confirms too.
-- Before a custom destination can be saved, the daemon reads that destination's
-  public `/api/v1/public-config` (with no bearer) and requires its
-  `supabaseUrl` to match this daemon's account service. An unrelated identity
-  provider is refused with an actionable reason. The probe reuses the same
-  SSRF/redirect/pinning rules and is time/size bounded.
-- The daemon-local `GET|POST|PUT|DELETE /api/v1/coaching/cloud/destination`
-  routes serve the status and confirmation flow. They require a verified formal
-  account and are never forwarded upstream. `DELETE` drops the user setting and
-  every consent, falling back to the build default. A release desktop build
-  receives the official value only from its approved sync configuration (see
-  `docs/release.md`), so an inherited environment variable cannot repoint a
-  packaged app; the user setting is an explicit authenticated action in the
-  settings page, not an environment default.
-- Run-scoped requests (`sessions`, `snapshots`, `runs`, including event tails
-  and cancellation) must echo the opaque destination binding returned by the
-  status route. If the destination changes while a run is active or its submit
-  acknowledgement is unresolved, the proxy answers `409
-  CLOUD_DESTINATION_CHANGED` instead of forwarding the run's identifiers or a
-  same-key submit retry to the new host. Capabilities and conversation history
-  are not run identity and remain usable after a destination change.
-- Redirects are refused. Hostnames are resolved and every answer must be a
-  public address (loopback, private, carrier-NAT, link-local, metadata,
-  multicast, documentation and ULA ranges are rejected); the checked address is
-  pinned for the connection, so a DNS answer that changes between the check and
-  the request is not followed. TLS certificate verification still binds the
-  DNS name.
-- Egress follows the network's proxy when one is required. The daemon reads an
-  explicit `HTTPS_PROXY`/`https_proxy` (then `ALL_PROXY`/`all_proxy`) or, on
-  macOS when launched from Finder with no shell environment, the system
-  HTTP/HTTPS proxy from `scutil --proxy`. The proxy receives `CONNECT` for the
-  approved numeric address (not the hostname, so it cannot re-resolve and
-  bypass the SSRF check); TLS is negotiated through that tunnel with the
-  original hostname as SNI and certificate name. SOCKS-only, PAC/automatic and
-  malformed settings fail the cloud request with an actionable error instead of
-  silently connecting directly. The packaged Electron parent resolves the same
-  proxy before spawning the daemon and sets `NODE_USE_ENV_PROXY=1` there:
-  Node's global `fetch` reads that flag at process start, so setting it inside
-  the daemon would leave Supabase verification and sync direct on a
-  proxy-only network. A direct `agent-fit-trace daemon` launch needs the same
-  variables set before it starts. `NO_PROXY`/system exceptions keep bypassed
-  hosts direct. Proxy credentials, when present in the URL, are used only for
-  the CONNECT request and are never logged or forwarded to the destination.
-- Request/response sizes and time are bounded, response headers are
-  allowlisted, and `Host`/`Origin`/cookies are never forwarded. The SSE
-  response is piped with backpressure; a client disconnect destroys the
-  upstream request.
-- The hosted coach reads the account's **hosted** workout history. Desktop
-  workouts reach it only through the explicit sync flow; local-only records are
-  not visible. The app states this in the Coach disclosure and the coaching
-  settings page. Workout sync has its own destination and is not changed by the
-  cloud-server setting; a custom cloud server may therefore see different
-  hosted records from the server desktop sync uploads to.
-
-The daemon's LOCAL `/coaching/capabilities` discovery still reports
-`cloud-default` as unavailable (the daemon has no trusted hosted identity
-classification). The app's desktop surface therefore discovers cloud through
-the proxied hosted `GET /api/v1/coaching/cloud/capabilities` route, and merges
-that option with the local CLI options from `/coaching/capabilities`.
-
 ## Relationships to #39 and #40
 
 - **#39 (app-side guest mode): implemented.** The app's strict public-config
   parsing accepts the daemon payload and enters guest-local on
   `daemon: true` + `auth_configured: false`: it boots signed-in as the
   stable local guest, sends the fixed guest bearer on every `/api/v1`
-  request, gates cloud surfaces off for guests, and keeps the normal login
-  gate (plus the advertised guest path) when a Supabase project is
-  configured (`auth_configured: true`). No build variables are involved —
-  the surface is negotiated from this endpoint at boot.
+  request, and keeps the normal login gate (plus the advertised guest path)
+  when a Supabase project is configured (`auth_configured: true`). No build
+  variables are involved — the surface is negotiated from this endpoint at
+  boot.
 - **#40 (MCP/pi followers): implemented.** `identity.json` names the active
   principal the daemon serves; `@agent-fit-trace/store`'s
   `resolveActiveStore`/`principalDbPath` read the same file and db layout, and
@@ -455,12 +368,7 @@ that option with the local CLI options from `/coaching/capabilities`.
   exactly as before.
 - `--runtime ID` names the DEFAULT backend for a new run (`pi`, `codex`,
   `opencode`). It does not filter discovery: every installed CLI is still
-  reported. A cloud runtime is refused because the daemon has no cloud execution
-  path yet.
-- Cloud coaching is reachable with a verified formal account and a configured
-  destination (operator default or a user-confirmed custom server). Live
-  packaged verification against a deployed hosted service remains open (#69).
-  The proxy never treats local discovery as cloud entitlement.
+  reported. Unknown runtime ids are refused.
 - `start` still owns the documented same-origin proxy contract; the two
   commands do not share a journal or a port, and running both at once is
   supported only on different ports (each scans forward independently).
@@ -485,8 +393,7 @@ Back up user data before taking that recovery step.
 
 When desktop sign-in is configured, the local guest and each signed-in account
 use separate local databases. Signing in does not move guest records, upload them,
-or enable sync; cloud coaching still needs a configured destination. Guest
-import remains a separate future action.
+or enable sync. Guest import remains a separate future action.
 The daemon's `identity.json` currently identifies guest to newly launched MCP/pi
 followers; signing in through the desktop does not switch their active store.
 Desktop session restoration depends on Electron preserving renderer storage as
@@ -512,16 +419,13 @@ approved key, verifies the bearer through Auth, and asks the RPC whether that
 session belongs to the signed-in account. Unavailable checks fail closed.
 Previously sent remote requests may have committed before a session is revoked.
 
-The same approved destination is passed to the cloud-coaching proxy as its
-official default, but cloud coaching is a separate setting and consent: a
-signed-in account may override the cloud destination, and hosted records from
-the web app or mobile may already be visible without desktop sync. In desktop
-coaching settings, connect sync to see its destination, then explicitly allow
-account-wide workout sync and choose **Sync now**. Each run
-uses the current access token in memory and transfers workout records only.
-There is no background sync or delete propagation. Identical IDs are
-idempotent; different records with the same ID are reported as conflicts and
-neither original is overwritten. Guest workouts remain in the guest store.
+The approved destination is the build's fixed sync target. In desktop coaching
+settings, connect sync to see its destination, then explicitly allow
+account-wide workout sync and choose **Sync now**. Each run uses the
+current access token in memory and transfers workout records only. There is no
+background sync or delete propagation. Identical IDs are idempotent; different
+records with the same ID are reported as conflicts and neither original is
+overwritten. Guest workouts remain in the guest store.
 The guest import preview shows copies, identical records and conflicts; the
 explicit import also consents to uploading this account's workouts on a later
 manual sync. It preserves guest originals and skips conflicting records.

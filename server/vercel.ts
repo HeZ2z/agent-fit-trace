@@ -1,7 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,10 +13,6 @@ import {
 import { readSupabaseServerEnv } from "./db/env.ts";
 import { createSupabaseWorkoutStore } from "./db/supabaseWorkouts.ts";
 import { getPublicConfig } from "./publicConfig.ts";
-import { CLOUD_SAFE_DEFAULTS, readCloudRequestEnv } from "./cloud/config.ts";
-import { createCloudCoachingHandler } from "./cloud/httpHandler.ts";
-import { createSupabaseCoachingRequestRepository } from "./cloud/supabaseCoachingRepository.ts";
-import { storeFactorySource } from "./coaching/coachingService.ts";
 import { createMcpTokenVerifier } from "./mcp/auth.ts";
 import { readMcpAuthConfig } from "./mcp/env.ts";
 import { createMcpHttpHandler } from "./mcp/httpHandler.ts";
@@ -57,38 +51,6 @@ function send(
     ...headers,
   });
   response.end(body);
-}
-
-/**
- * Write a cloud handler result. JSON responses stay a single bounded body;
- * an SSE response is piped so frames reach the caller as they are stored.
- * `pipeline` owns backpressure and destroys (cancels) the upstream stream
- * when the client disconnects or the response errors.
- */
-async function sendCloudResponse(
-  response: ServerResponse,
-  result: { status: number; body: string; headers: Record<string, string>; stream?: ReadableStream<Uint8Array> },
-): Promise<void> {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    ...result.headers,
-  };
-  response.writeHead(result.status, headers);
-  if (result.stream === undefined) {
-    response.end(result.body);
-    return;
-  }
-  const readable = Readable.fromWeb(result.stream as Parameters<typeof Readable.fromWeb>[0]);
-  try {
-    await pipeline(readable, response);
-  } catch {
-    // A client disconnect or an upstream read failure ends this response;
-    // there is no later channel to report it on.
-    response.destroy();
-  }
 }
 
 function byteSizeUtf8(value: string): number {
@@ -155,18 +117,6 @@ async function readBody(
     });
   });
 }
-
-/**
- * Query marker used by the `vercel.json` rewrites for cloud run subpaths.
- *
- * Vercel's filesystem routing matches only one segment for bracket route
- * segments, so `/coaching/cloud/runs/:id/events` and
- * `/coaching/cloud/runs/:id/cancel` are rewritten to the nearest single-segment
- * Function with this marker. `applyCloudSubpathRewrite` restores the logical
- * path before routing so the shared handler sees the documented URL.
- */
-const CLOUD_SUBPATH_QUERY_KEY = "__fit_trace_cloud_op";
-const CLOUD_SUBPATH_SEGMENTS = new Set(["events", "cancel"]);
 
 /**
  * Fixed base for the `Request` handed to the MCP handler.
@@ -358,26 +308,6 @@ async function handleMcpRequest(
 }
 
 
-/**
- * Restore a rewritten cloud run subpath in place. Only the two documented
- * subpaths are accepted; every other value is ignored (and the marker removed)
- * so a caller cannot inject arbitrary path segments. Unrelated query
- * parameters such as `fromSeq` are preserved when the platform forwards them.
- *
- * Vercel selects the Function by the rewrite destination but can hand the
- * Function the original request path. The operation suffix may therefore
- * already be present; appending blindly would produce `.../events/events`.
- */
-export function applyCloudSubpathRewrite(url: URL): boolean {
-  const op = url.searchParams.get(CLOUD_SUBPATH_QUERY_KEY);
-  if (op === null) return false;
-  url.searchParams.delete(CLOUD_SUBPATH_QUERY_KEY);
-  if (!CLOUD_SUBPATH_SEGMENTS.has(op)) return false;
-  const base = url.pathname.replace(/\/+$/, "");
-  url.pathname = base.endsWith(`/${op}`) ? base : `${base}/${op}`;
-  return true;
-}
-
 const DATA_ROUTE_QUERY_KEY = "__fit_trace_route";
 const DATA_ROUTES = new Set([
   "workouts", "analysis", "public-config", "plans/drafts", "imports", "plan-adoption",
@@ -484,64 +414,7 @@ export async function handleVercelApi(
   // Strip the `/api/v1` mount prefix so the shared handlers see bare routes.
   const url = new URL(rawUrl, "http://fit-trace.invalid");
   applyDataRouteRewrite(url, query);
-  // Vercel rewrites the two multi-segment cloud run subpaths to the nearest
-  // single-segment Function; restore the documented path before routing.
-  applyCloudSubpathRewrite(url);
   const route = `${url.pathname.replace(/^\/api\/v1(?=\/|$)/, "")}${url.search}`;
-
-  // Durable cloud coaching has its own authenticated handler. It uses the
-  // caller's own token for RPCs and never receives the service-role key.
-  if (url.pathname.startsWith("/api/v1/coaching/cloud/")) {
-    const cloudEnv = readCloudRequestEnv();
-    const cloudHandler = createCloudCoachingHandler({
-      verifier,
-      repositoryFor:
-        cloudEnv === null || accessToken === null || env === null
-          ? null
-          : (principal, token) =>
-              createSupabaseCoachingRequestRepository({
-                supabaseUrl: cloudEnv.supabase.supabaseUrl,
-                publishableKey: cloudEnv.supabase.publishableKey,
-                accessToken: token,
-              }),
-      source:
-        cloudEnv === null || accessToken === null || env === null
-          ? null
-          : storeFactorySource({
-              storeFor: (principal) =>
-                createSupabaseWorkoutStore(principal, {
-                  supabaseUrl: env.supabaseUrl,
-                  publishableKey: env.publishableKey,
-                  accessToken,
-                }),
-            }),
-      providerConfigured: cloudEnv?.provider != null,
-      providerLimits: {
-        maxSteps: cloudEnv?.provider?.maxSteps ?? CLOUD_SAFE_DEFAULTS.maxSteps,
-        maxTokens: cloudEnv?.provider?.maxTokens ?? CLOUD_SAFE_DEFAULTS.maxTokens,
-        timeoutMs: cloudEnv?.provider?.timeoutMs ?? CLOUD_SAFE_DEFAULTS.timeoutMs,
-      },
-      sse: {
-        pollMs: CLOUD_SAFE_DEFAULTS.ssePollMs,
-        maxDurationMs: CLOUD_SAFE_DEFAULTS.sseMaxDurationMs,
-        pageLimit: CLOUD_SAFE_DEFAULTS.ssePageLimit,
-      },
-      // Cloud runs emit stored frames as they appear; buffering a whole page
-      // here would make the desktop proxy's streaming meaningless.
-      streamSse: true,
-    });
-    const accept = request.headers.accept;
-    const result = await cloudHandler({
-      method: request.method ?? "GET",
-      pathname: url.pathname.replace(/^\/api\/v1(?=\/|$)/, ""),
-      searchParams: url.searchParams,
-      body,
-      authorization: typeof authorization === "string" ? authorization : undefined,
-      accept: typeof accept === "string" ? accept : Array.isArray(accept) ? accept[0] : undefined,
-    });
-    await sendCloudResponse(response, result);
-    return;
-  }
 
   const handler = createAuthenticatedHandler({
     verifier,

@@ -48,8 +48,6 @@ Behavior:
 
 ## Configuration (operator-side only; never from the browser)
 
-## Configuration (operator-side only; never from the browser)
-
 | Variable | Meaning |
 | --- | --- |
 | `FIT_TRACE_API_BASE_URL` (required) | Fixed authenticated API base, e.g. `https://<app>.vercel.app/api/v1`. Absolute http(s), no query/credentials/fragment. |
@@ -101,22 +99,18 @@ listener — one port for the App shell, the data proxy, and coaching. The
 runtime bootstrap advertises `coaching: "same-origin"` (plus `piAvailable`
 when the presence probe ran).
 
-The App ships a Coach screen (`app/src/screens/CoachScreen.tsx`) in two
-configurations: when the launcher publishes the same-origin coaching flag, or
-when an authenticated HTTP deployment is active. One account-level owner drives
-the session/snapshot/run lifecycle, streamed text and tool progress, explicit
+The App ships a Coach screen (`app/src/screens/CoachScreen.tsx`) when the
+launcher publishes the same-origin coaching flag (or the daemon serves the same
+same-origin runtime bootstrap). One account-level owner drives the
+session/snapshot/run lifecycle, streamed text and tool progress, explicit
 cancel/reconnect, account-scoped backend selection, and a versioned
 account-bound resume. Discovery and availability are server-derived: the
-launcher exposes local backend descriptors, but it does not mount the cloud
-routes. A stored cloud run is resumed in the cloud-enabled HTTP deployment, not
-through the launcher; selecting cloud in that deployment still requires a
-server-reported formal account, configured quota, and a provider. The selector
-chooses only the NEXT run; replay and cancel keep the run's original backend.
-Guests see local install/launch guidance and never submit to cloud. When the
-launcher probe reports `piAvailable: false`, only the local pi option is
-disabled; other available backends stay selectable, and workout
-logging/history keep working. Plain local builds without either flag still hide
-the route.
+launcher exposes local backend descriptors. The selector chooses only the NEXT
+run; replay and cancel keep the run's original backend. Guests see local
+install/launch guidance. When the launcher probe reports `piAvailable: false`,
+only the local pi option is disabled; other available backends stay selectable,
+and workout logging/history keep working. Plain local builds without a
+same-origin coaching flag still hide the route.
 
 The launcher persists local coaching product state to an app-owned
 `.pi/fit-trace/coaching-journal.json` (file `0600`, parent `0700`) before
@@ -130,12 +124,10 @@ spawned. A malformed journal fails closed instead of resetting.
 
 - Local OpenCode is experimental and advertised only when the installed CLI
   provides positive isolation evidence; this build wires no production
-  isolation verifier, so the CLI currently reports it unavailable. Codex
-  remains unavailable until built-in tool isolation can be proven. There is no
-  packaged `npx` install.
-- Hosted cloud is opt-in and unverified against a real provider or deployed
-  worker. It requires applied migrations, a separate outbox worker, configured
-  quota/provider, and explicit operator enablement.
+  isolation verifier, so the CLI currently reports it unavailable. Codex is
+  admitted under the read-only sandbox gate of ADR 0007 when the installed
+  app-server exposes the `item/tool/call` flow. There is no packaged `npx`
+  install.
 - A run left execution-unconfirmed after an abnormal exit keeps capacity held;
   there is no HTTP recovery/acknowledgement action yet, so recovery is an
   operator action on the local journal after confirming no child process is

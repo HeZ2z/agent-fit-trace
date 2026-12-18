@@ -1,8 +1,8 @@
 # Supabase setup (authenticated Postgres slice)
 
 This slice adds Supabase Auth (invite-only email/password) and a Supabase
-Postgres `workouts` table behind RLS. Coaching, agent providers, and OpenRouter
-configuration are **not** part of this slice.
+Postgres `workouts` table behind RLS. Coaching and agent providers are **not**
+part of this slice.
 
 ## 1. Local Supabase (CLI + Docker)
 
@@ -210,8 +210,7 @@ Local config does not change the cloud project. Before releasing auth:
   Supabase mode persists per-owner rows in Postgres. There is no automatic
   upload or migration between them. An anonymous guest's data can be reached
   from another device only after the same UID is upgraded to a real account;
-  signing in as a different account is a switch with no merge. This is not a
-  cloud trial or a hosted coaching entitlement.
+  signing in as a different account is a switch with no merge.
 - The app stores the session under `agent-fit-trace:auth:v1:session`, attaches
   the token per request, refreshes expired sessions, and clears all cached
   workout/analysis state on logout or account change. Writes are never
@@ -375,12 +374,9 @@ the enabled capabilities. `0`/missing values stay fail-closed. Setting
 has no widget and disables guest entry instead.
 
 **Agent execution boundary:** anonymous guests may use only **local Agents**
-(for example the user's local CLI). They must **never** be granted hosted or
-cloud Agent execution. A formal, email-verified non-anonymous account is
-required before a hosted/cloud path is considered, and verification alone does
-not grant capacity: the server must still enforce an explicit quota or
-entitlement. This slice neither implements hosted/cloud Agent execution nor
-those server quotas.
+(for example the user's local CLI). Coaching runs execute locally through the
+user's installed CLI; no server-side Agent execution or capacity quotas are
+implemented.
 
 Provision an invited address through the trusted server-side allowlist only
 (service-role SQL/psql or back office; there is no app RPC and no client read

@@ -1437,26 +1437,23 @@ test("runtime selection rejects mismatches/unavailable backends and backend chan
   }
 });
 
-test("discovery marks planned CLIs unavailable and fails cloud closed without trusted identity", async () => {
+test("discovery marks planned CLIs unavailable", async () => {
   const stores = await seedWorkouts();
   const service = createCoachingService({
     source: storeFactorySource(stores),
     runtimeFactory: captureFactory([]),
-    trustedIdentity: () => null,
-    cloudQuota: { configured: true, remaining: 10 },
-    cloudProviderConfigured: true,
   });
   try {
     const discovery = service.discoverBackends(PRINCIPAL);
     const byId = new Map(discovery.backends.map((entry) => [entry.backendId, entry]));
+    assert.deepEqual(
+      discovery.backends.map((entry) => entry.backendId).sort(),
+      ["local-codex", "local-opencode", "local-pi"],
+    );
     assert.equal(byId.get("local-pi")?.available, true);
     assert.equal(byId.get("local-codex")?.available, false);
     assert.equal(byId.get("local-codex")?.unavailableReason?.code, "adapter-not-implemented");
     assert.equal(byId.get("local-opencode")?.available, false);
-    assert.equal(byId.get("cloud-default")?.available, false);
-    assert.equal(byId.get("cloud-default")?.unavailableReason?.code, "identity-unverified");
-    assert.equal(byId.get("cloud-default")?.capabilities.accountEligibility, "required");
-    assert.equal(byId.get("cloud-default")?.capabilities.quotaReservation, "required");
   } finally {
     await service.shutdown();
   }

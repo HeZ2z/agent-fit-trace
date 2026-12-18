@@ -21,8 +21,9 @@ import { MemoryStorageAdapter } from "./storage/adapter.ts";
  * 2. Workouts are created and read through `/api/v1` with contract-shaped
  *    responses (bridged to a real in-memory contract handler, same pattern as
  *    `App.modes.test.tsx`).
- * 3. The cloud-coach entry renders an explicit unavailable state for the
- *    local guest (and never probes cloud capabilities for a guest).
+ * 3. The Coach entry renders local-only coaching for the local guest: the
+ *    daemon injects same-origin local coaching, discovery returns local
+ *    backends only, and no hosted-cloud route is ever addressed.
  * 4. A configured daemon starts with its local guest and can switch to
  *    a verified account without merging the guest store.
  */
@@ -62,6 +63,56 @@ function installDaemonFetch(state: DaemonFetchState): void {
         return new Response(
           JSON.stringify({ data: { daemon: true, auth_configured: false } }),
           { status: 200 },
+        );
+      }
+
+      if (url === "/coaching/bootstrap" || url === "/coaching/capabilities") {
+        if (token !== LOCAL_GUEST_BEARER) {
+          return new Response(
+            JSON.stringify({ error: { code: "UNAUTHENTICATED", message: "Missing bearer token." } }),
+            { status: 401 },
+          );
+        }
+        state.bearersSeen.push(LOCAL_GUEST_BEARER);
+        if (url === "/coaching/bootstrap") {
+          return new Response(
+            JSON.stringify({ data: { capability: "cap-guest", expiresInMs: 600_000 } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: {
+              discoveryVersion: 1,
+              protocolVersion: 1,
+              tools: ["get_training_history", "analyze_progress"],
+              defaultBackendId: "local-pi",
+              backends: [
+                {
+                  backendId: "local-pi",
+                  runtimeId: "pi",
+                  executionLocation: "local",
+                  displayName: "pi CLI (local)",
+                  available: true,
+                  capabilities: {
+                    capabilityVersion: 1,
+                    protocolVersion: 1,
+                    tools: ["get_training_history", "analyze_progress"],
+                    productReplay: false,
+                    nativeContinuation: true,
+                    cancelConfirmation: "process-exit",
+                    maxInputBytes: 1024,
+                    maxEvents: 10,
+                    maxEventBytes: 1024,
+                    accountEligibility: "not-required",
+                    quotaReservation: "not-required",
+                    dataDestination: "cli-provider",
+                  },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
         );
       }
 
@@ -207,11 +258,13 @@ describe("app guest-local daemon mode", () => {
   beforeEach(() => {
     window.localStorage.clear();
     window.sessionStorage.clear();
+    delete (window as unknown as { __FIT_TRACE_RUNTIME?: unknown }).__FIT_TRACE_RUNTIME;
     vi.restoreAllMocks();
     vi.stubEnv("VITE_FIT_TRACE_MODE", "http");
   });
 
   afterEach(() => {
+    delete (window as unknown as { __FIT_TRACE_RUNTIME?: unknown }).__FIT_TRACE_RUNTIME;
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
@@ -276,25 +329,28 @@ describe("app guest-local daemon mode", () => {
     expect(new Set(state.bearersSeen)).toEqual(new Set([LOCAL_GUEST_BEARER]));
   });
 
-  it("renders an explicit cloud-unavailable state for the local guest coach entry", async () => {
+  it("renders the local-only coach entry for the local guest", async () => {
     const state: DaemonFetchState = { seenUrls: [], bearersSeen: [], publicConfigFetches: 0 };
     installDaemonFetch(state);
+    // The daemon's runtime script injects same-origin local coaching.
+    (window as unknown as { __FIT_TRACE_RUNTIME?: unknown }).__FIT_TRACE_RUNTIME = {
+      mode: "http",
+      coaching: "same-origin",
+    };
     window.history.pushState({}, "", "/coach");
     render(<App />);
 
-    // The guest-only coach note: cloud coaching requires a formal account,
-    // and the local coach needs the launcher-gated pi CLI.
+    // The guest-only note describes local coaching, with no hosted-cloud entry.
     expect(await screen.findByRole("heading", { name: /^coach$/i })).toBeInTheDocument();
-    expect(screen.getByTestId("coach-guest-local")).toHaveTextContent(
-      /cloud coaching requires a formal account/i,
-    );
-    // Guests get no backend selector at all — the cloud option is never
-    // advertised, and no cloud capability probe is even attempted.
-    expect(screen.getByTestId("coach-no-backends")).toHaveTextContent(
-      /no coach backend is available/i,
-    );
-    expect(screen.queryByTestId("coach-backend-select")).toBeNull();
-    expect(state.seenUrls.some((url) => url.includes("/coaching/"))).toBe(false);
+    expect(screen.getByTestId("coach-guest-local")).toHaveTextContent(/install pi/i);
+    expect(screen.getByTestId("coach-guest-local")).not.toHaveTextContent(/cloud/i);
+    expect(await screen.findByTestId("coach-backend-select")).toBeInTheDocument();
+    expect(await screen.findByTestId("coach-local-disclosure")).toHaveTextContent(/runs locally/i);
+    expect(screen.queryByRole("option", { name: /cloud/i })).toBeNull();
+    const coachingUrls = state.seenUrls.filter((url) => url.startsWith("/coaching/"));
+    expect(
+      coachingUrls.every((url) => url === "/coaching/bootstrap" || url === "/coaching/capabilities"),
+    ).toBe(true);
   });
 
   it("uses the local guest on a configured daemon and switches to an account", async () => {

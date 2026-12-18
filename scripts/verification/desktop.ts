@@ -197,17 +197,16 @@ const DROPPED_ENV_KEYS = [
   "SUPABASE_PUBLISHABLE_KEY",
   "SUPABASE_ANON_KEY",
   "FIT_TRACE_API_BASE_URL",
-  "FIT_TRACE_CLOUD_API_BASE_URL",
   "FIT_TRACE_DATA_DIR",
   "ELECTRON_RUN_AS_NODE",
 ] as const;
 
-/** Prefixes removed wholesale (sync/cloud configuration). */
+/** Prefixes removed wholesale (sync configuration). */
 const DROPPED_ENV_PREFIXES = ["FIT_TRACE_SYNC_"] as const;
 
 /**
  * Build the packaged app's launch environment: a private HOME and data
- * directory, no inherited auth/sync/cloud configuration, Node color noise off.
+ * directory, no inherited auth/sync configuration, Node color noise off.
  */
 export function desktopLaunchEnvironment(
   baseEnv: Readonly<Record<string, string | undefined>>,

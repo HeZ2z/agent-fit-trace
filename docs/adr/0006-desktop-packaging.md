@@ -59,10 +59,9 @@ workspace packages must be inlined.
 this package; the shell stays plain `.cjs` with no build chain.
 
 The external list is a **pin against drift, not a present requirement**: the
-current daemon graph contains zero bare `@earendil-works/*` imports. The pi SDK
-is reached only by `server/cloud/*` (the worker entrypoint), which the daemon
-does not import; the local coaching path talks to the `pi` CLI over RPC. So the
-bundle is fully self-contained today. `inspectDaemonBundle()` re-checks this on
+current daemon graph contains zero bare `@earendil-works/*` imports. The local
+coaching path talks to the `pi` CLI over RPC, so the bundle is fully
+self-contained today. `inspectDaemonBundle()` re-checks this on
 every build and fails if the bundle gains a bare import that is not on the
 external list — the exact failure mode (a workspace package left external)
 type-checks fine and then throws `ERR_MODULE_NOT_FOUND` in the packaged app.

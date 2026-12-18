@@ -45,20 +45,20 @@ export interface CoachingRuntimeInfo {
 }
 
 /**
- * Execution engine ids. An engine is NOT an execution location: `pi` can run
- * on the user's machine (`local-pi`) while `hosted-sdk` always runs in the
- * hosted cloud backend. See {@link COACHING_BACKEND_DEFINITIONS}.
+ * Execution engine ids. An engine is NOT an execution location: every engine
+ * runs on the user's machine (`local-pi` / `local-codex` / `local-opencode`).
+ * See {@link COACHING_BACKEND_DEFINITIONS}.
  *
  * Only `pi` is implemented today. The other ids are accepted by the
  * versioned contract so discovery can describe them truthfully as
  * unavailable; they never route without a matching registered adapter.
  */
-export const COACHING_RUNTIME_IDS = ["pi", "codex", "opencode", "hosted-sdk"] as const;
+export const COACHING_RUNTIME_IDS = ["pi", "codex", "opencode"] as const;
 
 export type CoachingRuntimeId = (typeof COACHING_RUNTIME_IDS)[number];
 
 /** Where a backend executes. Never inferred from the runtime id. */
-export const COACHING_EXECUTION_LOCATIONS = ["local", "cloud"] as const;
+export const COACHING_EXECUTION_LOCATIONS = ["local"] as const;
 
 export type CoachingExecutionLocation = (typeof COACHING_EXECUTION_LOCATIONS)[number];
 
@@ -70,7 +70,6 @@ export const COACHING_BACKEND_IDS = [
   "local-pi",
   "local-codex",
   "local-opencode",
-  "cloud-default",
 ] as const;
 
 export type CoachingBackendId = (typeof COACHING_BACKEND_IDS)[number];
@@ -79,7 +78,6 @@ export const COACHING_BACKEND_DEFINITIONS = {
   "local-pi": { runtimeId: "pi", executionLocation: "local" },
   "local-codex": { runtimeId: "codex", executionLocation: "local" },
   "local-opencode": { runtimeId: "opencode", executionLocation: "local" },
-  "cloud-default": { runtimeId: "hosted-sdk", executionLocation: "cloud" },
 } as const satisfies Record<
   CoachingBackendId,
   { runtimeId: CoachingRuntimeId; executionLocation: CoachingExecutionLocation }
@@ -104,9 +102,9 @@ export function isCoachingRuntimeId(value: unknown): value is CoachingRuntimeId 
  * Resolve the backend/runtime/location selection for a submitted run.
  *
  * Compatibility rule: a v1 request that omits BOTH fields maps to the legacy
- * `local-pi` backend — never to a paid cloud backend. Naming only a runtime
- * maps to that runtime's one backend. Naming a backend resolves its fixed
- * runtime; if both are named they must agree.
+ * `local-pi` backend. Naming only a runtime maps to that runtime's one
+ * backend. Naming a backend resolves its fixed runtime; if both are named they
+ * must agree.
  */
 export function resolveCoachingBackendSelection(selection: {
   backendId?: unknown;
@@ -170,8 +168,8 @@ export type CoachingToolName = (typeof COACHED_TOOL_NAMES)[number];
 
 /**
  * Why a backend cannot run. Reasons are server-derived: CLI presence/auth,
- * configured adapter, provider configuration, trusted account classification,
- * and quota are separate facts. The browser cannot assert any of them.
+ * configured adapter, and policy are separate facts. The browser cannot assert
+ * any of them.
  */
 export const COACHING_AVAILABILITY_REASON_CODES = [
   "cli-not-installed",
@@ -179,11 +177,7 @@ export const COACHING_AVAILABILITY_REASON_CODES = [
   "cli-version-unsupported",
   "probe-pending",
   "adapter-not-implemented",
-  "provider-unconfigured",
   "identity-unverified",
-  "guest-cloud-forbidden",
-  "quota-not-configured",
-  "quota-exhausted",
   "policy-not-configured",
 ] as const;
 
@@ -212,9 +206,9 @@ export interface CoachingBackendCapabilities {
   maxInputBytes: number;
   maxEvents: number;
   maxEventBytes: number;
-  /** Cloud backends REQUIRE server-verified account qualification. */
+  /** Whether the backend requires server-verified account eligibility. */
   accountEligibility: "not-required" | "required";
-  /** Cloud backends REQUIRE a configured quota reservation. */
+  /** Whether the backend requires a configured quota reservation. */
   quotaReservation: "not-required" | "required";
   /**
    * Where prompts/snapshots are sent. Never inferred from the runtime name.
@@ -280,90 +274,6 @@ export interface CoachingCapabilityDiscovery {
   defaultBackendId?: CoachingBackendId;
   /** Origin of the server default; omitted by older servers. */
   defaultBackendSource?: "runtime" | "automatic";
-}
-
-/**
- * Trusted account classification supplied by the identity layer (#5).
- *
- * MUST be derived from a validated bearer/server session, never from request
- * body fields, guest flags, local storage, or UI state. A missing/unset
- * classification fails cloud qualification closed.
- */
-export interface CoachingTrustedIdentity {
-  accountId: string;
-  isAnonymous: boolean;
-}
-
-/** Server-configured cloud quota. Missing configuration is NOT unlimited. */
-export interface CoachingCloudQuota {
-  configured: boolean;
-  remaining: number;
-  /**
-   * False when the quota has only a concurrency count and no finite
-   * token/request budget. Omitted for legacy callers, but a present false
-   * fails cloud qualification closed.
-   */
-  budgetConfigured?: boolean;
-}
-
-export interface CoachingCloudQualificationInput {
-  identity?: CoachingTrustedIdentity | null;
-  quota?: CoachingCloudQuota | null;
-  providerConfigured?: boolean;
-}
-
-export interface CoachingCloudQualification {
-  eligible: boolean;
-  reason?: CoachingAvailabilityReason;
-}
-
-/**
- * Fail-closed cloud gate. Guests (anonymous accounts) may use their own LOCAL
- * agent only; cloud requires an authoritative formal-account classification
- * AND configured remaining quota AND configured provider. There is
- * deliberately no client-controlled guest/entitlement flag in this input.
- */
-export function qualifyCloudBackend(input: CoachingCloudQualificationInput): CoachingCloudQualification {
-  const identity = input.identity;
-  if (
-    identity === undefined ||
-    identity === null ||
-    typeof identity.accountId !== "string" ||
-    identity.accountId.trim() === "" ||
-    typeof identity.isAnonymous !== "boolean"
-  ) {
-    return unavailable("identity-unverified", "Cloud coaching requires a server-verified account identity.");
-  }
-  if (identity.isAnonymous) {
-    return unavailable(
-      "guest-cloud-forbidden",
-      "Guest accounts can use their own local agent only; cloud coaching requires a formal account.",
-    );
-  }
-  if (input.providerConfigured !== true) {
-    return unavailable("provider-unconfigured", "Cloud coaching is not configured on this server.");
-  }
-  const quota = input.quota;
-  if (quota === undefined || quota === null || quota.configured !== true) {
-    return unavailable("quota-not-configured", "Cloud coaching quota is not configured.");
-  }
-  if (quota.budgetConfigured === false) {
-    return unavailable(
-      "quota-not-configured",
-      "Cloud coaching quota has no finite execution budget configured.",
-    );
-  }
-  if (typeof quota.remaining !== "number" || !Number.isFinite(quota.remaining) || quota.remaining < 1) {
-    return unavailable("quota-exhausted", "No cloud coaching quota remains for this account.");
-  }
-  return { eligible: true };
-}
-
-function unavailable(
-  code: CoachingAvailabilityReasonCode,
-  message: string,
-): CoachingCloudQualification {
-  return { eligible: false, reason: { code, message } };
 }
 
 /**
@@ -581,8 +491,7 @@ export interface SubmitCoachingRunInput {
   snapshot: CoachingSnapshotReference;
   /**
    * Optional backend selection. Omit both fields for the legacy local-pi
-   * mapping; a cloud backend must be named explicitly and is rejected unless
-   * the server has already qualified the trusted account.
+   * mapping.
    */
   backendId?: CoachingBackendId;
   runtimeId?: CoachingRuntimeId;
@@ -847,7 +756,7 @@ function parseStoredRun(value: unknown, field: string): CoachingRun {
     run.backendId = runObj.backendId;
   }
   // A legacy v1 run without backendId remains readable; clients resolve it as
-  // local-pi via resolveCoachingBackendSelection({ runtimeId }), never cloud.
+  // local-pi via resolveCoachingBackendSelection({ runtimeId }).
   if (runObj.failure !== undefined) {
     if (!isObject(runObj.failure)) fail(`${field}.failure`, "must be an object");
     run.failure = {
@@ -1270,8 +1179,8 @@ export function parseCoachingBackendCapabilities(value: unknown): CoachingBacken
 /**
  * Guard one backend descriptor. Invariants enforced here (not just in
  * adapters): backend/runtime pairs are fixed, unavailable implies a reason,
- * available forbids one, and a cloud backend must require account
- * qualification and quota reservation.
+ * available forbids one, and the execution location matches the backend
+ * definition.
  */
 export function parseCoachingBackendDescriptor(value: unknown): CoachingBackendDescriptor {
   if (!isObject(value)) fail("(root)", "must be an object");
@@ -1298,17 +1207,6 @@ export function parseCoachingBackendDescriptor(value: unknown): CoachingBackendD
     unavailableReason = parseAvailabilityReason(value.unavailableReason, "unavailableReason");
   }
   const capabilities = parseCoachingBackendCapabilities(value.capabilities);
-  if (definition.executionLocation === "cloud") {
-    if (capabilities.accountEligibility !== "required") {
-      fail("capabilities.accountEligibility", "cloud backends must require server-verified account eligibility");
-    }
-    if (capabilities.quotaReservation !== "required") {
-      fail("capabilities.quotaReservation", "cloud backends must require a quota reservation");
-    }
-    if (capabilities.dataDestination !== "vendor-api") {
-      fail("capabilities.dataDestination", "cloud backends must send data to the vendor API");
-    }
-  }
   const descriptor: CoachingBackendDescriptor = {
     backendId: value.backendId,
     runtimeId: value.runtimeId,

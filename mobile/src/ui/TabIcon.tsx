@@ -2,7 +2,7 @@ import { StyleSheet, View } from "react-native";
 
 import type { SkinTokens } from "@/theme";
 
-export type TabIconName = "history" | "log" | "analysis" | "plan" | "coach" | "health" | "me";
+export type TabIconName = "history" | "log" | "analysis" | "plan" | "health" | "me";
 
 type Rect = readonly [x: number, y: number, width: number, height: number];
 
@@ -38,11 +38,6 @@ const GLYPHS: Record<TabIconName, readonly Rect[]> = {
   plan: [
     [6, 4, 12, 3],
     [4, 8, 16, 13],
-  ],
-  // A speech bubble with a tail.
-  coach: [
-    [3, 4, 18, 13],
-    [7, 17, 5, 4],
   ],
   // A pulse rule with a heartbeat spike.
   health: [

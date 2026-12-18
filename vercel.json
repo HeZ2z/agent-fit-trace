@@ -12,14 +12,6 @@
       "source": "/.well-known/oauth-protected-resource/api/mcp",
       "destination": "/api/mcp?__fit_trace_mcp_metadata=1"
     },
-    {
-      "source": "/api/v1/coaching/cloud/runs/:id/events",
-      "destination": "/api/v1/coaching/cloud/runs/:id?__fit_trace_cloud_op=events"
-    },
-    {
-      "source": "/api/v1/coaching/cloud/runs/:id/cancel",
-      "destination": "/api/v1/coaching/cloud/runs/:id?__fit_trace_cloud_op=cancel"
-    },
     { "source": "/api/v1/workouts", "destination": "/api/v1/router?__fit_trace_route=workouts" },
     { "source": "/api/v1/analysis", "destination": "/api/v1/router?__fit_trace_route=analysis" },
     { "source": "/api/v1/public-config", "destination": "/api/v1/router?__fit_trace_route=public-config" },
