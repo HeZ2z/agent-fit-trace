@@ -58,7 +58,6 @@ import type { AuthPrincipal } from "@agent-fit-trace/api-contracts";
 import type {
   CoachingBackendId,
   CoachingCapabilityDiscovery,
-  CoachingCloudQuota,
   CoachingDataSnapshot,
   CoachingEventEnvelope,
   CoachingEventPayload,
@@ -68,7 +67,6 @@ import type {
   CoachingSession,
   CoachingSnapshotReference,
   CoachingTerminalStatus,
-  CoachingTrustedIdentity,
   SubmitCoachingRunInput,
 } from "@agent-fit-trace/api-contracts";
 import {
@@ -85,7 +83,6 @@ import {
   nextRunStatus,
   parseAnalysisResult,
   parseCoachingEventPayload,
-  qualifyCloudBackend,
   resolveCoachingBackendSelection,
 } from "@agent-fit-trace/api-contracts";
 import { MalformedResponseError } from "@agent-fit-trace/api-contracts";
@@ -173,16 +170,6 @@ export interface CoachingServiceOptions {
   runtimeFactory?: RuntimeFactory;
   /** Registered backends (metadata + optional factories). */
   runtimeRegistry?: CoachingRuntimeRegistry | readonly CoachingRuntimeRegistration[];
-  /**
-   * #5 seam: authoritative account classification from the validated
-   * identity layer. Returning null/undefined keeps cloud qualification
-   * closed. Request bodies or guest flags must never supply this.
-   */
-  trustedIdentity?: (principal: AuthPrincipal) => CoachingTrustedIdentity | null | undefined;
-  /** Server-configured cloud quota; absent/unconfigured fails closed. */
-  cloudQuota?: CoachingCloudQuota | null;
-  /** True only when a real cloud provider adapter is configured. */
-  cloudProviderConfigured?: boolean;
   /**
    * Backend a run should use when it names none, published in discovery so a
    * client can preselect it.
@@ -360,7 +347,7 @@ export function createCoachingService(options: CoachingServiceOptions): Coaching
    * Resolve ONE registration for a backend. An EXPLICIT registry entry always
    * wins, including an unavailable local-pi entry, so discovery and submit
    * cannot disagree. The legacy factory is only a fallback when the registry
-   * has no local-pi entry at all; it never backs codex/opencode/cloud.
+   * has no local-pi entry at all; it never backs codex/opencode.
    */
   function resolveRuntimeRegistration(backendId: CoachingBackendId): {
     factory: RuntimeFactory;
@@ -384,16 +371,6 @@ export function createCoachingService(options: CoachingServiceOptions): Coaching
       return { factory: legacyRuntimeFactory, available: true };
     }
     throw new CoachingServiceError("VALIDATION_ERROR", `Coaching backend ${backendId} is not configured.`);
-  }
-
-  /** Fail-closed cloud gate used by BOTH discovery and run submission. */
-  function cloudQualification(principal: AuthPrincipal) {
-    const identity = options.trustedIdentity?.(principal) ?? null;
-    return qualifyCloudBackend({
-      identity,
-      quota: options.cloudQuota ?? null,
-      providerConfigured: options.cloudProviderConfigured === true,
-    });
   }
 
   const sessions = new Map<string, StoredSession>();
@@ -1303,7 +1280,7 @@ export function createCoachingService(options: CoachingServiceOptions): Coaching
       } catch {
         throw new CoachingServiceError("VALIDATION_ERROR", "Invalid backend/runtime selection.");
       }
-      const { backendId, runtimeId, executionLocation } = selection;
+      const { backendId, runtimeId } = selection;
 
       const key = idemKey(principal.id, session.id, input.idempotencyKey);
       const existingId = idempotency.get(key);
@@ -1350,19 +1327,6 @@ export function createCoachingService(options: CoachingServiceOptions): Coaching
       // resolvable by that run reference (see the sweep).
       if (stored === null) {
         throw new CoachingServiceError("SNAPSHOT_NOT_FOUND", "Snapshot not found or expired.");
-      }
-      // Only a NEW execution is gated: an identical retained replay above is
-      // served even if quota/config changed after the original run.
-      if (executionLocation === "cloud") {
-        // Guests and unverified identities NEVER reach cloud dispatch, no
-        // matter what the request selected. Qualification is server-derived.
-        const qualification = cloudQualification(principal);
-        if (!qualification.eligible) {
-          throw new CoachingServiceError(
-            "VALIDATION_ERROR",
-            qualification.reason?.message ?? "Cloud coaching is not available for this account.",
-          );
-        }
       }
       const runtimeRegistration = resolveRuntimeRegistration(backendId);
       const resolved: CoachingDataSnapshot = stored.snapshot;
@@ -1701,9 +1665,6 @@ export function createCoachingService(options: CoachingServiceOptions): Coaching
       return buildCoachingDiscovery({
         registry: runtimeRegistry,
         ...(legacyRuntimeFactory === undefined ? {} : { legacyLocalPiFactory: legacyRuntimeFactory }),
-        identity: options.trustedIdentity?.(principal) ?? null,
-        cloudQuota: options.cloudQuota ?? null,
-        cloudProviderConfigured: options.cloudProviderConfigured === true,
         ...(options.defaultBackendId === undefined
           ? {}
           : { defaultBackendId: options.defaultBackendId }),

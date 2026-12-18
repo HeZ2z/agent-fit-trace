@@ -122,9 +122,9 @@ function parseSnapshot(raw: string): WorkoutRecord[] {
 }
 
 /**
- * Build a frozen executor over already-validated records (cloud worker path).
- * Records are re-validated and deep-frozen once, so provider tool calls can
- * never mutate the pinned snapshot between steps.
+ * Build a frozen executor over already-validated records.
+ * Records are re-validated and deep-frozen once, so tool calls can never
+ * mutate the pinned snapshot between steps.
  */
 export function createSnapshotDomainExecutor(records: unknown[]): SnapshotDomainExecutor {
   const validated: WorkoutRecord[] = records.map((entry) => validateWorkoutRecord(entry).record);

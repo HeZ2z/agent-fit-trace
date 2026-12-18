@@ -1,9 +1,6 @@
 import { spawn } from "node:child_process";
 import type { CoachingRuntimeId } from "@agent-fit-trace/api-contracts";
-import {
-  isCoachingRuntimeId,
-  resolveCoachingBackendSelection,
-} from "@agent-fit-trace/api-contracts";
+import { isCoachingRuntimeId } from "@agent-fit-trace/api-contracts";
 
 /**
  * Launcher configuration: every value is operator-configured (flags or
@@ -86,11 +83,7 @@ export function resolveLauncherConfig(
   const distDir = distRaw === undefined || distRaw.trim() === "" ? `${repoRoot}/app/dist` : distRaw;
   const runtimeRaw = flags.runtime ?? env.FIT_TRACE_RUNTIME ?? "pi";
   if (!isCoachingRuntimeId(runtimeRaw)) {
-    throw new Error(`invalid coaching runtime: ${runtimeRaw} (expected pi, codex, opencode, or hosted-sdk)`);
-  }
-  const selection = resolveCoachingBackendSelection({ runtimeId: runtimeRaw });
-  if (selection.executionLocation !== "local") {
-    throw new Error(`the local launcher cannot configure the ${runtimeRaw} cloud runtime`);
+    throw new Error(`invalid coaching runtime: ${runtimeRaw} (expected pi, codex, or opencode)`);
   }
   return {
     upstreamBaseUrl,

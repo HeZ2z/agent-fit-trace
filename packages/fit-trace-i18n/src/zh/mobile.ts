@@ -5,7 +5,7 @@
  * Simplified Chinese. An entry that is missing falls back to English, so this
  * table is safe to extend in slices.
  *
- * Sources already translated by another slice (History, Analysis, Plan, Coach,
+ * Sources already translated by another slice (History, Analysis, Plan,
  * Me, Sign in, Appearance, Language, the language/export notes, …) are
  * deliberately not repeated here: the merged table stays single-owner.
  */
@@ -88,27 +88,21 @@ export const messages: Record<string, string> = {
   "Applying this plan comes later: accounts, saved snapshots, and adoption are not part of this local draft.":
     "应用此计划将在后续版本提供：账号、已保存快照与采用均不属于这份本地草稿。",
 
-  /* ── Coach ───────────────────────────────────────────────────── */
-  COACH: "教练",
-  "Ask about training, review the evidence, and shape the next block with a coach.":
-    "向教练询问训练问题、回顾证据，并一起规划下一个训练周期。",
-  "Cloud coach requires sign-in": "云端教练需要登录",
-
   /* ── Me ──────────────────────────────────────────────────────── */
   ME: "我的",
   "Your profile, appearance, and language preferences.":
     "你的个人资料、外观与语言偏好。",
   PROFILE: "个人资料",
   "Guest lifter": "访客训练者",
-  "Sign in to sync sessions and unlock the cloud coach.":
-    "登录以同步训练课并解锁云端教练。",
+  "Sign in to sync sessions across devices.":
+    "登录以在不同设备间同步训练课。",
   "Choose the visual shell for this device.": "选择此设备使用的视觉外壳。",
   "Use Pixel skin": "使用 Pixel 外观",
   "Use Glass skin": "使用 Glass 外观",
   "English language": "英语",
   "Chinese language": "中文",
-  "Local-only on this device. Sign in to sync and use the cloud coach.":
-    "当前仅在本机使用。登录后可同步并使用云端教练。",
+  "Local-only on this device. Sign in to sync your sessions.":
+    "当前仅在本机使用。登录后可同步你的训练课。",
   "Restoring your account…": "正在恢复账号…",
   "Account sign-in is not configured in this build. Your workouts stay on this device.":
     "此版本未配置账号登录。训练记录仍保存在本机。",
@@ -202,8 +196,8 @@ export const messages: Record<string, string> = {
   "Cloud sync is not configured in this build. Set EXPO_PUBLIC_FIT_TRACE_API_URL to the API base URL to enable it.":
     "此版本未配置云端同步。请将 EXPO_PUBLIC_FIT_TRACE_API_URL 设置为 API 基础地址以启用。",
   "Sign in to use cloud sync.": "登录后即可使用云端同步。",
-  "Cloud sync is optional and manual. The cloud coach is available while signed in. You can sign out at any time.":
-    "云端同步为可选的手动功能。登录后可使用云端教练。你可以随时退出登录。",
+  "Cloud sync is optional and manual. You can sign out at any time.":
+    "云端同步为可选的手动功能。你可以随时退出登录。",
   "Manual sync available. Nothing uploads until you start it.":
     "可手动同步。在你开始之前不会上传任何内容。",
   "Cloud sync is not configured in this build. Your workouts stay on this device.":

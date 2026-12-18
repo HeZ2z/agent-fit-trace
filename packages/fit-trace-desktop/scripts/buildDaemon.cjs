@@ -12,10 +12,9 @@
  *
  * Verified shape (esbuild 0.28.1): ~476 KB, format ESM, target node24, with
  * `@earendil-works/*` externalized. The current daemon graph resolves no pi
- * SDK import at all — the coaching path talks to the `pi` CLI over RPC and
- * only `server/cloud/*` (worker entrypoint, not in this graph) imports the
- * SDK. `inspectDaemonBundle` in buildSupport.cjs fails the build if the bundle
- * ever gains a bare import we did not plan for.
+ * SDK import at all — the coaching path talks to the `pi` CLI over RPC.
+ * `inspectDaemonBundle` in buildSupport.cjs fails the build if the bundle ever
+ * gains a bare import we did not plan for.
  *
  * Run from the package: `node scripts/buildDaemon.cjs`.
  * Or via `pnpm --filter @agent-fit-trace/desktop run build:daemon`.

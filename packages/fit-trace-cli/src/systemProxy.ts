@@ -1,12 +1,13 @@
 /**
- * Outbound HTTP(S) proxy discovery for the daemon's cloud transport.
+ * Outbound HTTP(S) proxy discovery for the daemon's global fetch (Supabase
+ * verification and workout sync).
  *
  * The renderer uses Chromium and therefore follows the OS proxy configuration.
- * The daemon is a plain Node process: `https.request` ignores proxy
- * environment variables, and a packaged app launched from Finder inherits no
- * shell proxy environment at all. Without this module a machine whose network
- * policy requires a proxy can sign in through the app but never reach the
- * hosted coach: the daemon opens a direct socket and times out.
+ * The daemon is a plain Node process, and a packaged app launched from Finder
+ * inherits no shell proxy environment at all. Without this module a machine
+ * whose network policy requires a proxy can sign in through the app but never
+ * reach Supabase or the sync endpoint: the daemon opens a direct connection
+ * and times out.
  *
  * Supported surface (deliberately small and fail-closed):
  * - an explicit `HTTPS_PROXY`/`https_proxy` (then `ALL_PROXY`/`all_proxy`),
@@ -52,33 +53,10 @@ function parseBypass(raw: string | undefined): string[] {
   return raw
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
-    // macOS writes wildcard domains as `*.local`; matching treats a leading
-    // dot as a suffix, so normalise the wildcard form to that representation.
+    // macOS writes wildcard domains as `*.local`; Node's env-proxy matching
+    // treats a leading dot as a suffix, so normalise the wildcard form.
     .map((entry) => (entry.startsWith("*.") ? entry.slice(1) : entry))
     .filter((entry) => entry !== "");
-}
-
-interface BypassEntry {
-  host: string;
-  port?: number;
-}
-
-function splitBypassEntry(entry: string): BypassEntry {
-  // NO_PROXY allows `host:port` and `[ipv6]:port`. An unbracketed IPv6
-  // address contains several colons and must not be mistaken for a port.
-  if (entry.startsWith("[")) {
-    const end = entry.indexOf("]");
-    if (end < 0) return { host: entry };
-    const host = entry.slice(1, end);
-    const rest = entry.slice(end + 1);
-    return rest.startsWith(":") && /^\d+$/.test(rest.slice(1))
-      ? { host, port: Number(rest.slice(1)) }
-      : { host };
-  }
-  const firstColon = entry.indexOf(":");
-  if (firstColon <= 0 || firstColon !== entry.lastIndexOf(":")) return { host: entry };
-  const suffix = entry.slice(firstColon + 1);
-  return /^\d+$/.test(suffix) ? { host: entry.slice(0, firstColon), port: Number(suffix) } : { host: entry };
 }
 
 function proxyFromUrl(
@@ -98,7 +76,7 @@ function proxyFromUrl(
   }
   if (url.protocol === "socks:" || url.protocol === "socks5:" || url.protocol === "socks5h:") {
     return unsupported(
-      "The configured proxy uses SOCKS, which the cloud transport does not support. Configure an HTTP or HTTPS proxy.",
+      "The configured proxy uses SOCKS, which the daemon's outbound fetch does not support. Configure an HTTP or HTTPS proxy.",
     );
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
@@ -178,7 +156,7 @@ export function parseMacSystemProxy(text: string): OutboundProxyState {
     values.has("ProxyAutoConfigURLString");
   if (automatic && !useHttps && !useHttp) {
     return unsupported(
-      "macOS is configured to use an automatic (PAC) proxy; the cloud transport supports an explicit HTTP or HTTPS proxy.",
+      "macOS is configured to use an automatic (PAC) proxy; the daemon's outbound fetch supports an explicit HTTP or HTTPS proxy.",
     );
   }
   if (useHttps || useHttp) {
@@ -188,7 +166,7 @@ export function parseMacSystemProxy(text: string): OutboundProxyState {
   }
   if (enabled("SOCKSEnable") && values.has("SOCKSProxy") && values.has("SOCKSPort")) {
     return unsupported(
-      "macOS is configured to use only a SOCKS proxy; the cloud transport supports HTTP or HTTPS proxies.",
+      "macOS is configured to use only a SOCKS proxy; the daemon's outbound fetch supports HTTP or HTTPS proxies.",
     );
   }
   return { kind: "direct" };
@@ -243,29 +221,6 @@ export function resolveOutboundProxy(
   return { kind: "direct" };
 }
 
-export function shouldBypassProxy(
-  hostname: string,
-  bypass: readonly string[],
-  port = 443,
-): boolean {
-  const host = hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
-  for (const rawEntry of bypass) {
-    const wildcard = rawEntry.startsWith("*.") ? rawEntry.slice(1) : rawEntry;
-    const entry = splitBypassEntry(wildcard.replace(/^\./, ""));
-    if (entry.host === "*") return true;
-    if (entry.host === "") continue;
-    if (entry.port !== undefined && entry.port !== port) continue;
-    if (host === entry.host || host.endsWith(`.${entry.host}`)) return true;
-  }
-  return false;
-}
-
-/**
- * Make the global `fetch` (Supabase bearer verification and sync) follow the
- * same proxy. Node 24 reads these variables on the first fetch; the daemon
- * calls this before creating any verifier. The raw cloud transport does not
- * use this environment and receives the proxy object directly.
- */
 function proxyUserInfo(authorization: string | undefined): string {
   if (authorization === undefined || !authorization.startsWith("Basic ")) return "";
   try {
@@ -278,6 +233,11 @@ function proxyUserInfo(authorization: string | undefined): string {
   }
 }
 
+/**
+ * Make the global `fetch` (Supabase bearer verification and sync) follow the
+ * same proxy. Node 24 reads these variables on the first fetch; the daemon
+ * calls this before creating any verifier.
+ */
 export function applyProxyEnvironment(
   state: OutboundProxyState,
   env: NodeJS.ProcessEnv = process.env,

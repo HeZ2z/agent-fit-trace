@@ -56,7 +56,7 @@ export interface AuthContextValue {
   /**
    * Create (or reuse) a verified anonymous guest session. Single-flight:
    * concurrent calls share one request. A failed attempt leaves any existing
-   * verified session untouched. Guests are never cloud-eligible.
+   * verified session untouched. Guests stay local-only.
    */
   signInAsGuest: () => Promise<void>;
   signOutSession: () => Promise<void>;

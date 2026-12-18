@@ -77,9 +77,9 @@ Exit codes:
 Each run creates a fresh `mkdtemp` workspace with `data/` (the daemon's
 `--data`) and `chrome-profile/`. The daemon binds `--port 0`; the harness reads
 its own listening line. The child environment forces `SUPABASE_URL`,
-`SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_ANON_KEY`, and related guest/cloud/sync
+`SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_ANON_KEY`, and related guest/auth/sync
 overrides to empty strings, and removes `FIT_TRACE_DATA_DIR`, so an inherited
-cloud configuration cannot silently switch the run to sign-in.
+hosted configuration cannot silently switch the run to sign-in.
 
 The harness never kills by port and never stops a process it did not spawn.
 Without `--keep-data` the temporary workspace is removed; the evidence
@@ -174,8 +174,8 @@ saved-port reuse (`--strict-port` allows one bind attempt). The reopen shares
 only `data/`, which is what the persistence assertion is about.
 
 The launch environment deletes all `SUPABASE_*`, `FIT_TRACE_API_BASE_URL`,
-`FIT_TRACE_SYNC_*`, and `FIT_TRACE_CLOUD_API_BASE_URL` variables, so ambient
-configuration cannot turn a guest-only package into a release/sign-in run.
+and `FIT_TRACE_SYNC_*` variables, so ambient configuration cannot turn a
+guest-only package into a release/sign-in run.
 
 The harness connects to the renderer with `--remote-debugging-port=0`, quits
 with CDP `Browser.close` (the shell's `window-all-closed` → `before-quit` path
@@ -262,7 +262,7 @@ without a manifest whose `outcome` is `passed` is not evidence.
 
 ## What these checks do not prove
 
-- Hosted cloud coaching, Supabase sign-in/sync, or a live provider loop.
+- Supabase sign-in/sync or live model-provider calls.
 - Local coaching runs (pi, Codex, OpenCode) or MCP host integration. For coach
   behavior, use [prompt-eval.md](prompt-eval.md).
 - Multi-user authorization and data isolation; both runs use the single guest

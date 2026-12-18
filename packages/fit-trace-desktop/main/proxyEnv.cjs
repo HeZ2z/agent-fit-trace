@@ -10,8 +10,9 @@
  * for Supabase verification and sync. This module resolves the proxy in the
  * Electron parent and puts it into the child's environment before spawn.
  *
- * The daemon still resolves the proxy itself for the raw cloud tunnel and for
- * direct CLI use; this is the startup piece that global fetch needs.
+ * The daemon still resolves the proxy itself for direct CLI use and for its
+ * own global fetch (Supabase verification and sync) when launched without this
+ * parent; this is the startup piece that global fetch needs.
  */
 
 const { execFileSync } = require("node:child_process");

@@ -9,7 +9,6 @@ import { messages as screensWorkoutSession } from "@agent-fit-trace/i18n/zh/scre
 import { messages as screensSettings } from "@agent-fit-trace/i18n/zh/screens-settings";
 import { messages as screensOauth } from "@agent-fit-trace/i18n/zh/screens-oauth";
 import { messages as mobile } from "@agent-fit-trace/i18n/zh/mobile";
-import { messages as mobileCoach } from "@agent-fit-trace/i18n/zh/mobile-coach";
 
 const SLICES: readonly { name: string; messages: Record<string, string> }[] = [
   { name: "chrome", messages: chrome },
@@ -21,7 +20,6 @@ const SLICES: readonly { name: string; messages: Record<string, string> }[] = [
   { name: "screens-oauth", messages: screensOauth },
   { name: "domain", messages: domain },
   { name: "mobile", messages: mobile },
-  { name: "mobile-coach", messages: mobileCoach },
 ];
 
 describe("Chinese dictionary", () => {

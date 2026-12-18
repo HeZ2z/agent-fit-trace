@@ -130,10 +130,11 @@ server in `FIT_TRACE_DEV_API_MODE=supabase`.
   repo-root `.env.local` (see `.env.example` and `docs/supabase-setup.md`). Missing
   server configuration fails closed (`500 API_ERROR`) — the server never
   falls back to memory.
-- This is the account/cloud persistence path: workouts, immutable imported
-  snapshots, per-owner selections, and explicit plan adoption are stored in
-  Postgres and survive reloads/dev-server restarts. There is no service-role
-  data path; the server forwards the caller's token and the publishable key.
+- This is the account-backed Postgres persistence path: workouts, immutable
+  imported snapshots, per-owner selections, and explicit plan adoption are
+  stored in Postgres and survive reloads/dev-server restarts. There is no
+  service-role data path; the server forwards the caller's token and the
+  publishable key.
   Snapshots are append-only — the API has no update or delete operation for
   them.
 - `FIT_TRACE_DEV_API_MODE` also accepts `memory` (default, unauthenticated
@@ -165,8 +166,8 @@ FIT_TRACE_DEV_API_PORT=6000 VITE_FIT_TRACE_MODE=http pnpm --filter @agent-fit-tr
 
 Verify at least `GET /api/v1/public-config` returns the local Supabase URL
 plus publishable key, and that unauthenticated workout reads are gated
-(`401 UNAUTHENTICATED`). Never write test data to cloud; the integration
-suite refuses non-loopback URLs.
+(`401 UNAUTHENTICATED`). Never write test data to a remote project; the
+integration suite refuses non-loopback URLs.
 
 ## Daemon mode (guest-local, negotiated from public-config)
 
@@ -195,12 +196,11 @@ acts as an HTTP client under the daemon without rebuilding.
   `app/src/api/authSurface.ts`, mirroring `server/auth/localVerifier.ts`).
   The active principal is `guest`, so records land in the daemon's
   per-principal SQLite guest database on this machine.
-- Cloud-only surfaces render explicit unavailable states for guests. The
-  Coach screen shows the guest-local note (a local coach needs pi via the
-  launcher; cloud coaching requires a formal account) and never advertises
-  or probes a cloud backend for a guest. Signing in is never
+- The Coach screen is a local surface: guests see the local install/launch
+  guidance (a local coach needs `pi` via the launcher) and no backend
+  requiring sign-in is advertised or probed. Signing in is never
   auto-triggered: a mode change or identity never starts a sync or a
-  cloud-coach call.
+  coach call.
 - The local guest cannot sign out — there is no other identity on the
   machine and the daemon's guest database persists — so the account page
   states this instead of offering sign-out/upgrade/switch controls.
@@ -221,7 +221,7 @@ The modes do not share data and there is NO automatic migration:
 | --- | --- | --- | --- |
 | Local browser | owner-namespaced `localStorage` | owner-namespaced `localStorage` | this browser/device only |
 | Memory HTTP | dev API process memory | dev API process memory | lost on API restart |
-| Authenticated Supabase | Postgres, RLS per owner | Postgres, RLS per owner | account/cloud persistence |
+| Authenticated Supabase | Postgres, RLS per owner | Postgres, RLS per owner | account persistence |
 | Daemon guest-local | daemon SQLite (`<dataDir>/guest.db`) | daemon SQLite | this machine's daemon data directory |
 
 Legacy unowned `agent-fit-trace:workout:v1:<id>` keys are preserved but invisible
@@ -236,8 +236,8 @@ and saving one never changes current analysis or plan calculations.
 An anonymous guest is also a real per-owner storage identity, but its data is
 still local to that guest/browser until the **same UID** is upgraded to a
 permanent account. Signing in to a different account is an explicit identity
-switch with no merge. There is no cloud trial, hosted coach entitlement, or
-automatic guest-to-account upload in these modes.
+switch with no merge. There is no automatic guest-to-account upload in these
+modes.
 
 Known limitation: local browser mode has no cross-tab or cross-client write
 serialization or locking. Two tabs/clients writing the same browser storage
@@ -303,9 +303,8 @@ committed proxy config against the real dev API), while the root
 
 Account/Postgres foundation is implemented (Supabase Auth + RLS workouts +
 immutable imported snapshots/selections/adoption + Vercel functions; see
-`docs/supabase-setup.md`). The coaching module now
-includes the local loopback server, gated local Codex/OpenCode adapters, and the
-hosted cloud routes/worker; cloud stays fail-closed and off by default until a
-formal account, quota, provider resources, and a deployed worker are present.
-Production HTTP mode requires the authenticated API; the dev-only legacy flag
-cannot bypass its login gate.
+`docs/supabase-setup.md`). The coaching module includes the local loopback
+server, gated local Codex/OpenCode adapters, and a durable local journal; each
+local backend stays fail-closed until its capability probe passes. Production
+HTTP mode requires the authenticated API; the dev-only legacy flag cannot
+bypass its login gate.

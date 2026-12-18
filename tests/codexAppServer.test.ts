@@ -227,7 +227,7 @@ test("codex env drops service credentials and the snapshot path", () => {
     OPENAI_API_KEY: "ok",
     SUPABASE_URL: "https://secret",
     SUPABASE_SERVICE_ROLE_KEY: "secret",
-    FIT_TRACE_OPENROUTER_API_KEY: "secret",
+    FIT_TRACE_SERVICE_TOKEN: "secret",
     PI_FIT_TRACE_STORE: "/tmp/snapshot.json",
   });
   assert.equal(env.PATH, "/bin");
@@ -235,7 +235,7 @@ test("codex env drops service credentials and the snapshot path", () => {
   assert.equal(env.OPENAI_API_KEY, "ok");
   assert.equal("SUPABASE_URL" in env, false);
   assert.equal("SUPABASE_SERVICE_ROLE_KEY" in env, false);
-  assert.equal("FIT_TRACE_OPENROUTER_API_KEY" in env, false);
+  assert.equal("FIT_TRACE_SERVICE_TOKEN" in env, false);
   assert.equal("PI_FIT_TRACE_STORE" in env, false);
 });
 

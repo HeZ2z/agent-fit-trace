@@ -12,19 +12,18 @@ semantics, transport, coaching and visual rules stay governed by
 ## Status at PR4
 
 The tree now contains the PR1 shell, the PR2 local-first data layer, the PR3
-account, preference, sync and hosted-coach layer, and the PR4 unified mobile Log
-session. **Implemented** means present in the tree; **planned** means designed but
+account, preference and sync layer, and the PR4 unified mobile Log session.
+**Implemented** means present in the tree; **planned** means designed but
 not written. Android is the only configured native target.
 
 | Area | Implemented now | Planned |
 | --- | --- | --- |
-| App and shell | Expo SDK 58, React Native 0.88, Expo Router, TypeScript strict; seven-tab Pixel/Glass shell; shared UI primitives | Bundled fonts and full Glass polish |
+| App and shell | Expo SDK 58, React Native 0.88, Expo Router, TypeScript strict; six-tab Pixel/Glass shell; shared UI primitives | Bundled fonts and full Glass polish |
 | Local data | SQLite workout store plus the owner-scoped `session_draft` table (migration v2), migrations, validation on read and write; History, on-device Analysis and read-only Plan draft | Import/export parity; applying a draft plan |
 | Workout session | One Log editor for after-the-fact and live sessions: start/pause/resume/finish, compact per-set rows (set number, kg, reps, RPE, completion check), per-exercise rest, owner-scoped draft restore/autosave/discard, haptics and a bundled rest cue | Background rest notifications; multi-device or multiple drafts |
 | Accounts | Invite-only email/password sign-in, SecureStore session, restore/refresh/sign-out, account state on Me | Email verification and password-reset deep links |
 | Account preferences | Skin and language mirrored to Supabase `user_metadata`; account wins on sign-in; write-through while signed in | — |
 | Sync | Account/endpoint consent, durable upload outbox, remote provenance, fingerprinted conflict choices, manual pull/push, foreground/reconnect triggers, fenced lease, headless auth recovery and Expo background-task registration | Native scheduler registration and end-to-end headless execution verification |
-| Hosted coach | Signed-in hosted coaching with session/snapshot/run flow, SSE, cancel and mapped errors | — |
 | Notifications | No push notifications; rest cues are best-effort haptics/audio while the app is open. Sync can be scheduled through Android WorkManager | Push notifications; reliable or immediate background delivery |
 | Platforms | Android-first; EAS preview APK and linked Expo project | iOS build and device verification |
 | Quality gates | Ten mobile `node:test` suites (141 tests), mobile typecheck and Android export pass locally | Mobile typecheck/export in CI |
@@ -32,9 +31,8 @@ not written. Android is the only configured native target.
 ## Architecture and boundaries
 
 The client is local-first: the on-device database is the source of truth on that
-device; the network is optional and adds accounts, account preferences, manual
-sync and hosted coaching. A guest can use the app without an account or
-connection.
+device; the network is optional and adds accounts, account preferences and
+manual sync. A guest can use the app without an account or connection.
 
 Core owns domain logic, `api-contracts` record and transport shapes, and
 `ui-tokens` visual values; `@agent-fit-trace/i18n` owns the render-time dictionary.
@@ -42,11 +40,10 @@ Presentation lives in `mobile/src/app` and `mobile/src/ui`. The adapters are
 split by concern: `mobile/src/data` owns the SQLite store and the session-draft
 repository, `mobile/src/workout` owns the native live-feedback adapters,
 `mobile/src/auth` owns identity,
-`mobile/src/preferences` reconciles account metadata, `mobile/src/sync` owns
-account-scoped workout sync and `mobile/src/coach` owns hosted coaching. The app embeds no
-Node runtime, CLI launcher or local coach process and never receives a
-service-role key; privileged work stays on the server and worker in
-[`docs/deployment.md`](deployment.md).
+`mobile/src/preferences` reconciles account metadata, and `mobile/src/sync` owns
+account-scoped workout sync. The app embeds no Node runtime, CLI launcher or
+local coach process and never receives a service-role key; privileged work stays
+on the server in [`docs/deployment.md`](deployment.md).
 
 ### Repository layout
 
@@ -60,18 +57,17 @@ service-role key; privileged work stays on the server and worker in
 | `mobile/src/auth/` | Implemented | Supabase sign-in, SecureStore session, SQLite revocation generation and auth provider |
 | `mobile/src/preferences/` | Implemented | Account skin/language reconciliation provider |
 | `mobile/src/sync/` | Implemented | Sync config, client, pure plan, shared manual/headless coordinator, Expo background/reconnect lifecycle and conflict/apply model |
-| `mobile/src/coach/` | Implemented | Hosted coach config and client, SSE/reducer model and screen model |
 | `mobile/src/i18n/` | Implemented | Language store and provider over the shared dictionary |
 | `packages/fit-trace-ui-tokens/` | Implemented | Shared token contract for web and native |
 | `packages/fit-trace-i18n/` | Implemented | Shared render-time dictionary and domain helpers |
 
 The root layout nests `SafeAreaProvider`, `I18nProvider`, `SkinProvider`,
 `WorkoutDataProvider`, `AuthProvider` and `PreferencesProvider`, in that order.
-`index.tsx` opens History. The seven tabs are History, Log, Analysis, Plan,
-Coach, Health and Me; Health owns the Health Connect sleep import (below) and Me
-hosts account, appearance, language, sign-out and the manual sync entry. The
-sign-in and sync screens are stack routes outside the dock. There are no
-placeholder tabs left.
+`index.tsx` opens History. The six tabs are History, Log, Analysis, Plan,
+Health and Me; Health owns the Health Connect sleep import (below) and Me hosts
+account, appearance, language, sign-out and the manual sync entry. The sign-in
+and sync screens are stack routes outside the dock. There are no placeholder
+tabs left.
 
 ## Data model
 
@@ -157,7 +153,7 @@ Workout IDs are content-derived through
 the hash covers canonical content and excludes store-assigned `id` and
 `schema_version`, so identical content produces the same ID and is a no-op.
 A caller-supplied non-empty ID is preserved, which keeps retries idempotent
-across the local store and the cloud.
+across the local store and the remote sync target.
 
 ## Account and session
 
@@ -177,8 +173,8 @@ After a successful password grant the app fetches `GET /auth/v1/user` and uses
 that response as the account identity; the token response's user object is not
 authoritative. The same endpoint is the only place the anonymous and
 email-confirmed classification is accepted, and those fields are deliberately
-not cached. Only a signed-in session reaches account-backed preferences, sync
-and coach features; guests still get local skin, language and workouts.
+not cached. Only a signed-in session reaches account-backed preferences and
+sync; guests still get local skin, language and workouts.
 
 The session is stored with `expo-secure-store` under the versioned key
 `agent-fit-trace.auth.v1.mobile`; the cached value carries the tokens, expiry and
@@ -298,7 +294,7 @@ starts in the device language (Chinese locale selects Chinese, otherwise English
 and remembers an explicit choice under the shared `agent-fit-trace:lang:v1` key; the
 Me screen switches it, and while signed in the choice is written through to
 account metadata. A dictionary integrity test checks every slice, including the
-mobile shell and mobile coach copy; a source coverage test rejects a literal
+mobile shell copy; a source coverage test rejects a literal
 `t("…")` source without an entry and raw English JSX text.
 
 ## Optional sync
@@ -314,9 +310,9 @@ WorkManager minimum interval is 15 minutes and the OS may defer or skip work;
 neither reconnect nor background upload is immediate or guaranteed. Guests and
 accounts without consent never upload.
 
-Only **workouts** are synchronized. Imported artifacts, plan adoption, coaching
-data and account preferences are not part of this flow; preferences use the
-Auth metadata path above.
+Only **workouts** are synchronized. Imported artifacts, plan adoption, and
+account preferences are not part of this flow; preferences use the Auth metadata
+path above.
 
 The sync plan is computed from the account's local records and remote list and
 never writes. Only durable outbox candidates explicitly enrolled for the
@@ -390,7 +386,7 @@ message. The runner never logs tokens or workout content.
 ## Health page: Health Connect sleep import and sleep history (Android)
 
 Samsung Health (and other wearables) sync sleep into Android Health Connect. Sleep
-lives on its own **Health page** — a bottom dock tab (the seventh, between Coach
+lives on its own **Health page** — a bottom dock tab (the fifth, between Plan
 and Me) — which owns the Health Connect status, the per-night import, manual entry for
 devices without Health Connect, and the device-local sleep history. The Log form no
 longer enters or imports sleep: its date is chosen with the same native picker
@@ -544,76 +540,10 @@ permission, partial permission, unavailable (install/update/platform/not found)
 and error — and manual saves/deletes surface storage failures instead of
 silently showing state the store never received.
 
-## Hosted coach
-
-Mobile coaching uses the hosted cloud coach only. The Coach tab requires a
-configured `EXPO_PUBLIC_FIT_TRACE_API_URL` and a signed-in session. It
-renders a configuration hint when the API URL is missing, waits during auth
-restore, and otherwise offers sign-in; it makes no coaching network call until
-the `ready` gate is reached.
-
-Each ask follows the same flow:
-
-1. Reuse the conversation's coaching session, creating one lazily with
-   `POST /coaching/cloud/sessions`.
-2. Materialize a fresh read-only snapshot of the signed-in account's workouts
-   with `POST /coaching/cloud/snapshots`. The server derives the contents; the
-   client sends only the filter.
-3. Submit exactly one run with `POST /coaching/cloud/runs`, carrying the
-   session, prompt, read-only snapshot handle and a stable idempotency key.
-4. Subscribe to `GET /coaching/cloud/runs/:id/events?fromSeq=` and fold the
-   dense event sequence into the visible transcript.
-
-An empty snapshot (`recordCount: 0`) shows the empty-history message and submits
-no run. A new conversation resets the transcript but keeps the reusable session;
-signing out or switching accounts clears the session, transcript and any
-in-flight stream. The transcript itself is in memory only.
-
-Event streaming uses `expo/fetch` rather than the React Native global `fetch`,
-because the streaming response body must be readable incrementally. Cloud event
-GETs are replay-only SSE pages. A page that ends without the terminal is a normal
-boundary: the client resumes the same run from the last consumed sequence with
-bounded backoff and never repeats the run POST. The shared 1 MiB frame and 4 MiB
-page budgets are enforced, gaps and foreign or malformed frames are rejected,
-and a terminal envelope freezes the fold. One subscription's tail budget is 30
-minutes.
-
-Cancel means:
-
-- Detaching or closing the local stream never cancels the server run.
-- For a known non-terminal run, the screen sends
-  `POST /coaching/cloud/runs/:id/cancel`, then reattaches from the last consumed
-  sequence to observe the server's terminal.
-- A cancel requested before any run exists (during session or snapshot setup) is
-  a local cancellation because no run can exist yet.
-- A cancel requested while a submit is in flight waits for that submit to
-  resolve; if the submit created a run, the screen cancels it.
-- For a run that exists, only a server terminal (`completed`, `failed` or
-  `cancelled`) ends the turn, or a definitive `not-found` releases it. A failed
-  cancel stops claiming cancellation while the run stays live. A cancellation
-  before any run exists is the one local cancelled outcome, because there is
-  nothing server-side to confirm.
-
-The mobile client never starts a local agent, CLI process or model and holds no
-provider key. The client checks only configuration and sign-in; account
-eligibility, quota, provider availability, the global kill switch and per-run
-token budgets are enforced server-side. Failures are mapped to fixed,
-localizable copy for unauthenticated, forbidden, quota exhausted, kill switch,
-busy, conflict, not found, expired cursor, validation, rate limit, unavailable,
-network, timeout, malformed, cancelled and server cases. Raw server messages are
-never rendered as copy.
-
-The stream is foreground-only. There is no persisted run or cursor, no
-background execution, no push notification and no automatic resume after an app
-restart. Backgrounding or losing connectivity can suspend delivery; the run may
-still continue in the cloud, but the app cannot reconnect or cancel it after a
-restart. Unmounting the Coach screen, including a tab remount, detaches the
-stream without cancelling the run.
-
 ## Navigation and design system
 
 Screens live as Expo Router files under `mobile/src/app/`, with reusable
-components under `mobile/src/ui/`. Seven bottom tabs use a token-driven dock with a
+components under `mobile/src/ui/`. Six bottom tabs use a token-driven dock with a
 blurred Glass variant, following [`docs/ui-design.md`](ui-design.md); Me holds
 account, skin, language and sign-out controls plus the manual sync entry. Sign-in
 and sync are stack routes.
@@ -669,7 +599,7 @@ for local config files and EAS `app.config.*`. A missing value is a first-class
 | --- | --- | --- |
 | `EXPO_PUBLIC_SUPABASE_URL` | Account sign-in, session and account preferences | Supabase project URL |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | Account sign-in, session and account preferences | Supabase publishable (anon) key |
-| `EXPO_PUBLIC_FIT_TRACE_API_URL` | Manual sync and hosted coach | Full API base including `/api/v1`, for example `https://agent-fit-trace.vercel.app/api/v1` |
+| `EXPO_PUBLIC_FIT_TRACE_API_URL` | Manual sync | Full API base including `/api/v1`, for example `https://agent-fit-trace.vercel.app/api/v1` |
 
 For development, create `mobile/.env.local` (ignored by
 `mobile/.gitignore`) with those values. The `preview` profile resolves its values
@@ -680,9 +610,7 @@ only the publishable Supabase key and the public API base.
 
 The API URL must be an absolute `http(s)` URL with no credentials, query or
 fragment; a trailing slash is removed. Set the full base including `/api/v1`,
-because the sync client appends resource paths such as `/workouts` directly. The
-coach client also accepts an origin and normalizes it to `/api/v1`, but one full
-base should serve both.
+because the sync client appends resource paths such as `/workouts` directly.
 
 ## Android build and release
 
@@ -721,9 +649,8 @@ store release; there is no iOS build configuration or verification yet.
   records, exported JSON or logs. The non-secret revocation generation is kept
   in a separate SQLite control database; read/write failures fail closed.
 - **No privileged keys in the app.** The client may use the public Supabase URL,
-  the publishable key and the public API base. Service-role and provider keys
-  stay server- or worker-only, consistent with
-  [`docs/deployment.md`](deployment.md).
+  the publishable key and the public API base. Service-role keys stay
+  server-only, consistent with [`docs/deployment.md`](deployment.md).
 - **SQLite is plaintext.** The databases live inside the Android app sandbox
   without application-level encryption: a deliberate tradeoff that avoids key
   management and keeps migrations simple. It relies on the OS sandbox and device
@@ -740,8 +667,6 @@ store release; there is no iOS build configuration or verification yet.
   never synced or exported. Sign-out or an account switch makes the previous
   owner's row unreachable but does not delete it, so another identity cannot read
   it through the app.
-- **The hosted coach reads a server-derived snapshot** of the signed-in account's
-  workouts. The transcript is held in memory on the device and is not persisted.
 - **Health-adjacent product.** Training tracking and safety signals are not
   medical advice or diagnosis, and copy makes no treatment claims.
 
@@ -752,9 +677,9 @@ in this worktree. These are model, static and bundle checks, not live service
 checks.
 
 - **PR3 is not verified against live services.** Sign-in, account preference
-  round-trips, manual sync and the hosted coach have not been exercised against a
-  live Supabase project or a real hosted API in automated tests. A real-provider
-  coaching run and device demo are still pending and are recorded separately.
+  round-trips and manual sync have not been exercised against a live Supabase
+  project or a real API in automated tests. A device demo is still pending and
+  is recorded separately.
 - **PR4 device smoke is partial.** On 2026-10-24 the Expo Go 58.0.4 client on a
   V2199A (Android 14) was used over LAN to exercise the mobile Log editor:
   start/pause/resume/finish, compact set rows with a sets/reps/volume summary,
@@ -777,7 +702,7 @@ checks.
 - **No bundled fonts.** Bricolage/DM Sans fall back to platform fonts.
 - **Background sync is best effort.** Android emulator export does not prove
   WorkManager delivery after force-stop or under battery restrictions. The OS
-  may defer background work. The coach stream remains foreground-only.
+  may defer background work.
 - **Android release startup fix is verified; background sync is not.** The first
   R8-minified EAS APK (`be6b809f-bb45-441f-9abf-c8314f776f9c`) crashed during
   WorkManager initialization because R8 removed reflectively-created Room and
@@ -802,8 +727,8 @@ checks.
   mobile typecheck, Expo export and native builds are not CI steps.
 - **One PR1 device smoke test only.** The preview APK was installed and the shell
   was checked on a single Android 14 device (Pixel and Glass, English and
-  Simplified Chinese). The data, account, sync, coach and unified Log session
-  screens have not had a recorded device pass yet.
+  Simplified Chinese). The data, account, sync and unified Log session screens
+  have not had a recorded device pass yet.
 - **Token drift is manual.** The sRGB palette has no automated check against the
   web oklch tokens; a CSS color change must update both sides.
 - **Health Connect sleep import is not device-verified after the Health page
@@ -821,21 +746,20 @@ checks.
 
 ### PR3 device screenshots (Expo Go, build env configured)
 
-| Guest Me (Chinese) | Sign-in form (Chinese) | Coach gate (Chinese) |
-| --- | --- | --- |
-| ![Guest Me](ui/mobile-pr3-me-guest-zh.jpg) | ![Sign-in form](ui/mobile-pr3-signin-zh.jpg) | ![Coach gate](ui/mobile-pr3-coach-gate-zh.jpg) |
+| Guest Me (Chinese) | Sign-in form (Chinese) |
+| --- | --- |
+| ![Guest Me](ui/mobile-pr3-me-guest-zh.jpg) | ![Sign-in form](ui/mobile-pr3-signin-zh.jpg) |
 
 Captured on the same Android 14 device in Expo Go with
 `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY` and
 `EXPO_PUBLIC_FIT_TRACE_API_URL` set from the preview environment. They verify the
-guest Me screen, the real invite-only sign-in form, and the hosted-coach gate.
-Signed-in sync and coach conversations still need an invited test account and a
-standalone build for the full flow.
+guest Me screen and the real invite-only sign-in form. Signed-in sync still
+needs an invited test account and a standalone build for the full flow.
 
 ### Device screenshots
 
-The PR1 shell on the preview build, before the data, account, sync and coach
-screens, in the two skins and both interface languages:
+The PR1 shell on the preview build, before the data, account and sync screens,
+in the two skins and both interface languages:
 
 | Pixel, Chinese (History) | Pixel, Chinese (Me) | Glass, English (Me) |
 | --- | --- | --- |
@@ -849,10 +773,10 @@ recorded separately.
 
 This is the intended sequencing, not a commitment to a release date:
 
-1. Keep the device smoke test current and verify the PR3 account, preference,
-   sync and hosted-coach flows plus the PR4 unified Log session and draft
-   lifecycle on a device against live Supabase and hosted API services; record
-   those demos separately.
+1. Keep the device smoke test current and verify the PR3 account, preference
+   and sync flows plus the PR4 unified Log session and draft lifecycle on a
+   device against live Supabase and API services; record those demos
+   separately.
 2. Add mobile typecheck, Expo export and the preview build to CI while keeping
    the pure model suites in the root `node:test` run.
 3. Add local store import/export parity and finish the plan application path.

@@ -17,7 +17,7 @@
  * The provider deliberately owns NO selection state. Choosing a backend stays in
  * `useCoach` (the Coach screen owns run semantics) and the settings page writes
  * the same preference key through the same helper. Duplicating the selection
- * rules here would be the "second selection system" ADR 0008 warns against.
+ * rules here would create a second selection system that can drift from the screen.
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -25,26 +25,21 @@ import type { ReactNode } from "react";
 import type { CoachingCapabilityDiscovery } from "@agent-fit-trace/api-contracts";
 import { useAuth } from "../auth/AuthContext.tsx";
 import { CoachingClient } from "../api/coachingClient.ts";
-import { CloudCoachingClient } from "../api/cloudCoachingClient.ts";
 import {
-  isCloudCoachingProxied,
   isCoachingEnabled,
-  isHttpModeActive,
   runtimePiAvailable,
 } from "../api/runtimeMode.ts";
 import {
-  cloudOptionFromCapabilities,
   descriptorToOption,
   initialBackendOptions,
   localPiOption,
-  unavailableCloudOption,
 } from "./coachBackend.ts";
 import type { CoachBackendOption, CoachMode } from "./coachBackend.ts";
 
 /** Why the snapshot is what it is. `error` is a message, never a raw exception. */
 export interface CoachDiscoveryState {
   backends: readonly CoachBackendOption[];
-  /** Backend the server suggests for a run that names none (ADR 0008 §discovery). */
+  /** Backend the server suggests for a run that names none. */
   defaultBackendId: string | null;
   defaultBackendSource: "runtime" | "automatic" | null;
   status: "idle" | "loading" | "ready" | "failed";
@@ -57,7 +52,7 @@ export interface CoachDiscoveryState {
 export interface CoachDiscoveryContextValue extends CoachDiscoveryState {
   /** Re-run discovery. Coalesced: a call during an in-flight one returns it. */
   refresh: () => Promise<void>;
-  /** The mode discovery resolved to, so consumers agree on launcher vs browser. */
+  /** The mode discovery resolved to. */
   mode: CoachMode;
   /**
    * Monotonic counter, bumped on every published snapshot.
@@ -105,14 +100,13 @@ export interface CoachDiscoveryProviderProps {
 
 /**
  * Resolve the mode the same way `useCoach` does, so the two surfaces cannot
- * disagree about which backend family is even addressable.
+ * disagree about whether local coaching is addressable.
  *
- * `launcher` wins when the daemon injected same-origin coaching; otherwise a
- * valid HTTP deployment is `browser`; nothing else is addressable.
+ * The launcher/daemon injects same-origin local coaching; anything else has no
+ * addressable coaching surface.
  */
 function resolveMode(): CoachMode {
   if (isCoachingEnabled()) return "launcher";
-  if (isHttpModeActive()) return "browser";
   return "inactive";
 }
 
@@ -126,13 +120,6 @@ export function CoachDiscoveryProvider({
   // this same client, so a null provider here would make every run unauthenticated.
   const { getAccessToken, status: authStatus, user } = useAuth();
   const accountId = user?.id ?? null;
-  const cloudProxy = isCloudCoachingProxied();
-  const cloudClient = useMemo(
-    () => (cloudProxy && mode !== "inactive"
-      ? new CloudCoachingClient({ getAccessToken })
-      : null),
-    [cloudProxy, mode, getAccessToken, accountId],
-  );
   const client = useMemo(() => {
     if (clientProp !== undefined) return clientProp;
     if (mode === "inactive") return null;
@@ -195,15 +182,6 @@ export function CoachDiscoveryProvider({
         }));
       }
       try {
-        if (mode === "browser") {
-          // The cloud client has no capability handshake; discovery there is
-          // driven by cloud capabilities, which this provider does not own
-          // (the Coach screen already derives them). Nothing to fetch.
-          if (mounted.current && requestGeneration === generation.current) {
-            setState((previous) => ({ ...previous, status: "ready", refreshing: false }));
-          }
-          return;
-        }
         const discovery: CoachingCapabilityDiscovery = await (async () => {
           // Reuse a live capability. `bootstrap()` coalesces CONCURRENT calls
           // but does not reuse an existing credential, so calling it on every
@@ -230,31 +208,8 @@ export function CoachDiscoveryProvider({
           }
           return localPiOption(false);
         });
-        // A daemon with a cloud proxy can also offer the hosted coach. The
-        // hosted capabilities route remains the authority: this only asks it
-        // for a FORMAL account, and a failure leaves local coaching untouched.
-        let cloudOptions: CoachBackendOption[] = [];
-        if (mode === "launcher" && cloudProxy && user?.isAnonymous === false && cloudClient !== null) {
-          try {
-            cloudOptions = [cloudOptionFromCapabilities(await cloudClient.readCapabilities())];
-          } catch (caught) {
-            cloudOptions = [
-              unavailableCloudOption(
-                `Cloud availability could not be verified (${caught instanceof Error ? caught.message : String(caught)}). Cloud coaching stays off.`,
-              ),
-            ];
-          }
-          if (!mounted.current || requestGeneration !== generation.current) return;
-        }
-        // The daemon's LOCAL discovery reports cloud-default as unavailable
-        // because it has no trusted hosted identity. When the reviewed proxy
-        // supplies the authoritative answer, replace that entry instead of
-        // rendering two "Cloud coach" options with contradictory reasons.
-        const effectiveLocalOptions = cloudProxy
-          ? localOptions.filter((option) => option.id !== "cloud-default")
-          : localOptions;
         setState({
-          backends: [...effectiveLocalOptions, ...cloudOptions],
+          backends: localOptions,
           defaultBackendId: discovery.defaultBackendId ?? null,
           defaultBackendSource: discovery.defaultBackendSource ?? null,
           status: "ready",
@@ -272,7 +227,7 @@ export function CoachDiscoveryProvider({
         }));
       }
     },
-    [client, cloudClient, cloudProxy, mode, user?.isAnonymous],
+    [client],
   );
 
   const refresh = useCallback((): Promise<void> => {

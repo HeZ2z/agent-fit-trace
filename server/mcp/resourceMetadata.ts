@@ -38,8 +38,7 @@ export const PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-re
  * Query marker the `vercel.json` rewrite appends when it maps the metadata path
  * onto the `/api/mcp` Function. It is how the handler recognizes a metadata
  * request even when the platform hands the Function the rewrite destination
- * (`/api/mcp`) instead of the original path — the same technique the cloud run
- * subpath rewrites already use (`applyCloudSubpathRewrite`).
+ * (`/api/mcp`) instead of the original path.
  */
 export const MCP_METADATA_QUERY_KEY = "__fit_trace_mcp_metadata";
 

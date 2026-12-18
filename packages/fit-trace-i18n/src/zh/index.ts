@@ -8,7 +8,6 @@ import { messages as screensOauth } from "./screens-oauth.ts";
 import { messages as screensExercises } from "./screens-exercises.ts";
 import { messages as domain } from "./domain.ts";
 import { messages as mobile } from "./mobile.ts";
-import { messages as mobileCoach } from "./mobile-coach.ts";
 
 /**
  * The Chinese display-layer dictionary, keyed by the exact English source
@@ -30,7 +29,6 @@ export const ZH_MESSAGES: Record<string, string> = {
   ...screensExercises,
   ...domain,
   ...mobile,
-  ...mobileCoach,
 };
 
 export { EXERCISE_ALIASES_ZH, EXERCISE_DISPLAY_NAMES_ZH } from "./exercises.ts";

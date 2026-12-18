@@ -6,9 +6,9 @@
 
 ## 状态
 
-当前已实现 Web App、确定性共享核心、本地与认证 HTTP 数据访问、包含 Extension 工具和 `training-coach` Skill 的 pi 集成，以及完整的教练流程：`agent-fit-trace start` 启动器在同一源上提供 App 与回环教练服务器，认证 HTTP 部署也会显示 Coach 界面。由账户级 owner 统一驱动会话、流式运行、取消/重连、后端选择，以及带版本、绑定账户的恢复。本地 pi 仍是默认且兼容旧客户端的路径；`piAvailable: false` 会在界面中明确提示，而不是笼统的失败。本地运行会写入应用自有 journal，使保留的 run、事件和幂等记录在启动器重启后仍可恢复；若上一进程退出时仍有 active run，会标记为执行状态未确认，而不是静默重跑。
+当前已实现 Web App、确定性共享核心、本地与认证 HTTP 数据访问、训练记录同步、包含 Extension 工具和 `training-coach` Skill 的 pi 集成，以及完整的教练流程：`agent-fit-trace start` 启动器与本地 daemon 在同一源上提供 App 与回环教练服务器。由账户级 owner 统一驱动会话、流式运行、取消/重连、后端选择，以及带版本、绑定账户的恢复。本地 pi 仍是默认且兼容旧客户端的路径；`piAvailable: false` 会在界面中明确提示，而不是笼统的失败。本地运行会写入应用自有 journal，使保留的 run、事件和幂等记录在启动器重启后仍可恢复；若上一进程退出时仍有 active run，会标记为执行状态未确认，而不是静默重跑。
 
-实验性的 Agent 路径已经实现，但都由 fail-closed 门控：当已安装的 Codex CLI 暴露 `item/tool/call` 流程时，本地 Codex 可在只读沙箱（read-only sandbox）姿态下运行（[ADR 0007](docs/adr/0007-read-only-sandbox-is-not-isolation.md)）——写入与网络被禁止，但模型仍可读取操作系统账户可读的文件并将其回显到对话记录中，因此 `builtinIsolationVerified` 保持为 false；本地 OpenCode 只有在已安装 CLI 提供正向的工具隔离证据时才可用。托管云端教练已有服务端路由、数据库迁移、outbox worker、有限配额预留和有界 provider 调用循环，但仅在正式账户、已配置配额、provider 与显式运维配置齐备时启用；本仓库尚未部署，也未用真实 provider 验证。
+实验性的 Agent 路径已经实现，但都由 fail-closed 门控：当已安装的 Codex CLI 暴露 `item/tool/call` 流程时，本地 Codex 可在只读沙箱（read-only sandbox）姿态下运行（[ADR 0007](docs/adr/0007-read-only-sandbox-is-not-isolation.md)）——写入与网络被禁止，但模型仍可读取操作系统账户可读的文件并将其回显到对话记录中，因此 `builtinIsolationVerified` 保持为 false；本地 OpenCode 只有在已安装 CLI 提供正向的工具隔离证据时才可用。
 
 ## 工作方式
 

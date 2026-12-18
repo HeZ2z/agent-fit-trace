@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { filterRecords } from "@agent-fit-trace/core";
@@ -7,62 +7,31 @@ import { runtimePiAvailable } from "../api/runtimeMode.ts";
 import { AnalysisView } from "../components/AnalysisView.tsx";
 import { useWorkouts } from "../state/useWorkouts.ts";
 import { useCoach } from "../coaching/useCoach.ts";
-import { isCloudBackend } from "../coaching/coachBackend.ts";
 import { useI18n } from "../i18n/useI18n.ts";
 import { useAuth } from "../auth/AuthContext.tsx";
-import { useCloudConversations } from "../coaching/useCloudConversations.ts";
 
 export function CoachScreen() {
   const { t } = useI18n();
-  const { user, getAccessToken } = useAuth();
+  const { user } = useAuth();
   const { records, status: historyStatus, loadError, reload } = useWorkouts();
   const coach = useCoach();
   const [question, setQuestion] = useState("");
   const [submittedQuestion, setSubmittedQuestion] = useState<{ accountId: string | undefined; text: string } | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const cloudSelected = (coach.activeBackend ?? coach.selectedBackend ?? (coach.runConversationId === null ? null : "cloud-default")) === "cloud-default";
-  const conversationsEnabled = cloudSelected && user?.isAnonymous === false;
-  const conversations = useCloudConversations(user?.id ?? null, conversationsEnabled, getAccessToken);
   const submitting = useRef(false);
-  // One-shot guard for restoring a run's server-verified conversation. It is
-  // keyed by account and dropped whenever the conversation store is disabled:
-  // switching to a local backend clears the selection and messages, so a guard
-  // that survived would let the switch back show the completed run's answer
-  // with no conversation selected, and a follow-up would start a NEW
-  // conversation without the history the user is looking at.
-  const attemptedResume = useRef<{ accountId: string; id: string } | null>(null);
-
-  useEffect(() => {
-    if (!conversationsEnabled) attemptedResume.current = null;
-  }, [conversationsEnabled]);
-  useEffect(() => {
-    const id = coach.runConversationId;
-    if (!conversationsEnabled || id === null || !conversations.initialized || conversations.loading) return;
-    const accountId = user?.id ?? "none";
-    if (attemptedResume.current?.accountId === accountId && attemptedResume.current.id === id) return;
-    attemptedResume.current = { accountId, id };
-    if (conversations.selectedId !== id) void conversations.select(id);
-  }, [coach.runConversationId, conversationsEnabled, user?.id, conversations.initialized, conversations.loading, conversations.selectedId, conversations.select]);
-
-  useEffect(() => {
-    if (coach.phase === "done" && cloudSelected) void conversations.refresh();
-  }, [coach.phase, cloudSelected, conversations.refresh]);
+  const isGuest = user?.isAnonymous === true;
 
   // The run's own backend wins for disclosure while one is pinned; otherwise
   // show what the NEXT run would use. Backend availability is per-option:
-  // a missing pi CLI must never disable an available cloud/Codex/OpenCode
-  // backend.
+  // a missing pi CLI must never disable an available Codex/OpenCode backend.
   const disclosedBackend: CoachingBackendId | null = coach.activeBackend ?? coach.selectedBackend;
   const disclosedOption =
     coach.backends.find((option) => option.id === disclosedBackend) ?? null;
   const disclosedLabel = disclosedOption?.label ?? disclosedBackend;
-  const disclosedLocation =
-    disclosedOption?.location ??
-    (disclosedBackend === null ? null : isCloudBackend(disclosedBackend) ? "cloud" : "local");
   // piAvailable === false means the launcher published a presence probe that
   // found no pi CLI. Scope that to the local pi backend actually in use: the
-  // cloud and other local runtimes stay selectable when they are available.
+  // other local runtimes stay selectable when they are available.
   const piUnavailable = disclosedBackend === "local-pi" && runtimePiAvailable() === false;
   // The notice text must use the SERVER's reason when there is one. A packaged
   // build whose extension is missing reports that path; telling the user to
@@ -70,7 +39,7 @@ export function CoachScreen() {
   const piUnavailableMessage =
     disclosedOption?.available === false && disclosedOption.unavailableReason?.message !== undefined
       ? disclosedOption.unavailableReason.message
-      : "pi is not installed on this machine, so the local pi coach cannot run. Select an available cloud or other local backend, install pi, or keep using workout logging and history.";
+      : "pi is not installed on this machine, so the local pi coach cannot run. Select another available local backend, install pi, or keep using workout logging and history.";
   const backendLocked = coach.isBackendPinned || coach.isRunning;
 
   const historyEmpty = historyStatus === "ready" && records.length === 0;
@@ -82,28 +51,21 @@ export function CoachScreen() {
   const snapshot = coach.snapshot;
   const snapshotStale = useMemo(() => {
     if (snapshot === null || historyStatus !== "ready") return false;
-    // A cloud run's snapshot is taken over the account's HOSTED history, not
-    // the local store. Comparing it to local records would report "history
-    // changed" whenever the device holds a different (or no) local copy, so
-    // the local-scope comparison only applies to local runs.
-    if (cloudSelected) return false;
     const scoped = filterRecords([...records], { from: snapshot.from, to: snapshot.to });
     const currentIds = new Set(scoped.map((record) => record.id));
     if (snapshot.recordIds.length !== currentIds.size) return true;
     return snapshot.recordIds.some((id) => !currentIds.has(id));
-  }, [snapshot, records, historyStatus, cloudSelected]);
+  }, [snapshot, records, historyStatus]);
 
   const rangeEmpty = snapshot !== null && snapshot.recordCount === 0;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (piUnavailable || !coach.canAsk || coach.isRunning || question.trim() === "" || submitting.current || conversations.loading) return;
+    if (piUnavailable || !coach.canAsk || coach.isRunning || question.trim() === "" || submitting.current) return;
     submitting.current = true;
     try {
-      const conversationId = cloudSelected ? conversations.selectedId ?? await conversations.create() : null;
-      if (cloudSelected && conversationId === null) return;
       setSubmittedQuestion({ accountId: user?.id, text: question.trim() });
-      void coach.submit({ question, from, to, ...(conversationId === null ? {} : { conversationId }) });
+      void coach.submit({ question, from, to });
     } finally {
       submitting.current = false;
     }
@@ -124,14 +86,14 @@ export function CoachScreen() {
         </Link>
       </div>
 
-      {coach.mode === "browser" && coach.isGuest && (
+      {isGuest && (
         <div
           role="note"
           data-testid="coach-guest-local"
           className="validation-warnings"
         >
           {t("Guests can use their own local coach only: install pi, then run")}{" "}
-          <code>agent-fit-trace start</code>{t(" from this machine. Cloud coaching requires a formal account.")}
+          <code>agent-fit-trace start</code>
         </div>
       )}
 
@@ -182,38 +144,18 @@ export function CoachScreen() {
         </div>
       )}
 
-      {coach.backendNotice !== null && !(coach.mode === "browser" && coach.isGuest) && (!coach.canAsk || coach.canRetryBackendDiscovery) && (
-        <>
-          <p role="note" data-testid="coach-backend-notice" className="coach-meta">
-            {t(coach.backendNotice)}
-          </p>
-          {coach.canRetryBackendDiscovery && (
-            <button
-              type="button"
-              data-testid="coach-retry-backend-discovery"
-              onClick={coach.retryBackendDiscovery}
-            >
-              {t("Retry availability")}
-            </button>
-          )}
-        </>
+      {coach.backendNotice !== null && !coach.canAsk && (
+        <p role="note" data-testid="coach-backend-notice" className="coach-meta">
+          {t(coach.backendNotice)}
+        </p>
       )}
 
-      {disclosedBackend !== null && disclosedLocation !== null && (
-        <p
-          className="coach-disclosure"
-          data-testid={
-            disclosedLocation === "cloud" ? "coach-cloud-disclosure" : "coach-local-disclosure"
-          }
-        >
-          {disclosedLocation === "cloud"
-            ? t(
-                "Hosted cloud coaching uses credits, reads the records synced to your account, and sends your question and that data to the provider. Records that exist only on this device are not visible until you sync them.",
-              )
-            : t(
-                "{backend} runs locally. Your question and workout data are sent to its model provider.",
-                { backend: disclosedLabel ?? disclosedBackend },
-              )}
+      {disclosedBackend !== null && (
+        <p className="coach-disclosure" data-testid="coach-local-disclosure">
+          {t(
+            "{backend} runs locally. Your question and workout data are sent to its model provider.",
+            { backend: disclosedLabel ?? disclosedBackend },
+          )}
         </p>
       )}
 
@@ -226,56 +168,6 @@ export function CoachScreen() {
       {piUnavailable && (
         <div role="alert" data-testid="coach-pi-unavailable" className="validation-warnings">
           {t(piUnavailableMessage)}
-        </div>
-      )}
-
-          {cloudSelected && user?.isAnonymous === false && (
-            <div className="coach-history" aria-label={t("Conversation history")}>
-              <div className="coach-history-heading">
-                <h2>{t("Conversations")}</h2>
-                <button type="button" disabled={coach.isRunning || conversations.loading} onClick={() => { coach.newAnalysis(); setSubmittedQuestion(null); void conversations.create(); }}>
-                  {t("New conversation")}
-                </button>
-              </div>
-              {conversations.conversations.length > 0 && (
-                <select aria-label={t("Select conversation")} value={conversations.selectedId ?? ""} disabled={coach.isRunning || conversations.loading} onChange={(event) => {
-                  if (event.currentTarget.value) {
-                    coach.newAnalysis();
-                    setSubmittedQuestion(null);
-                    void conversations.select(event.currentTarget.value);
-                  }
-                }}>
-                  <option value="">{t("Select conversation")}</option>
-                  {conversations.conversations.map((item) => <option key={item.id} value={item.id}>{new Date(item.updatedAt).toLocaleString()}</option>)}
-                </select>
-              )}
-              {conversations.selectedId !== null && (
-                <button type="button" disabled={coach.isRunning || conversations.loading} onClick={() => {
-                  if (window.confirm(t("Delete this conversation and its messages?"))) {
-                    void conversations.remove().then((removed) => {
-                      if (removed) {
-                        coach.newAnalysis();
-                        setSubmittedQuestion(null);
-                      }
-                    });
-                  }
-                }}>{t("Delete conversation")}</button>
-              )}
-              {conversations.error !== null && (
-                <button type="button" disabled={conversations.loading} onClick={() => void conversations.reloadList()}>{t("Retry")}</button>
-              )}
-              {conversations.loading && <p role="status">{t("Loading conversations…")}</p>}
-              {conversations.error !== null && <p role="alert">{conversations.error}</p>}
-            </div>
-          )}
-      {cloudSelected && conversations.messages.length > 0 && (
-        <div className="coach-conversation" aria-label={t("Conversation history")}>
-          {conversations.messages.map((message) => (
-            <div key={message.id} className={`coach-message ${message.role === "user" ? "coach-message-user" : "coach-message-answer"}`}>
-              <span className="coach-message-label">{message.role === "user" ? t("You") : t("Coach")}</span>
-              <p>{message.content}</p>
-            </div>
-          ))}
         </div>
       )}
 
@@ -292,7 +184,7 @@ export function CoachScreen() {
         </div>
       ) : historyStatus === "loading" ? (
         <p role="status">{t("Loading workout history…")}</p>
-      ) : historyEmpty && coach.snapshot === null && !cloudSelected ? (
+      ) : historyEmpty && coach.snapshot === null ? (
         <div className="empty-state">
           <p>{t("No workout history to analyse yet.")}</p>
           <Link to="/workout/new">{t("Log your first workout")}</Link>
@@ -305,7 +197,7 @@ export function CoachScreen() {
 
           <div className="coach-conversation" aria-label={t("Coach conversation")}>
 
-            {submittedQuestion !== null && submittedQuestion.accountId === user?.id && (!cloudSelected || coach.isRunning || coach.phase !== "done" || !conversations.messages.some((message) => message.role === "user" && message.content === submittedQuestion.text)) && (
+            {submittedQuestion !== null && submittedQuestion.accountId === user?.id && (
               <div className="coach-message coach-message-user">
                 <span className="coach-message-label">{t("You")}</span>
                 <p>{submittedQuestion.text}</p>
@@ -375,7 +267,7 @@ export function CoachScreen() {
             </details>
           )}
 
-          {coach.text !== "" && (!cloudSelected || !conversations.messages.some((message) => message.role === "assistant" && message.content === coach.text)) && (
+          {coach.text !== "" && (
             <section className="coach-message coach-message-answer" aria-label={t("Coach answer")}>
               <h2>{t("Answer")}</h2>
               <pre className="coach-text" data-testid="coach-text">
@@ -507,8 +399,7 @@ export function CoachScreen() {
                 coach.isRunning ||
                 piUnavailable ||
                 !coach.canAsk ||
-                question.trim() === "" ||
-                (cloudSelected && conversations.loading)
+                question.trim() === ""
               }
             >
               {coach.phase === "preparing" || coach.phase === "streaming" || coach.phase === "cancelling"

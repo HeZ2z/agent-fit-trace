@@ -18,7 +18,7 @@ import { toolchainPath } from "../../../server/coaching/toolchainPaths.ts";
 import { buildCoachedEnv } from "../../../server/coaching/piProcessAdapter.ts";
 import { BIND_HOST, checkNodeRuntime, checkPiCli, isSafeOpenUrl, resolveLauncherConfig } from "./config.ts";
 import type { CoachingRuntimeId } from "@agent-fit-trace/api-contracts";
-import { isCoachingRuntimeId, resolveCoachingBackendSelection } from "@agent-fit-trace/api-contracts";
+import { isCoachingRuntimeId } from "@agent-fit-trace/api-contracts";
 import type { LauncherFlags } from "./config.ts";
 import { startLauncherServer } from "./launcherServer.ts";
 import { startDaemonServer } from "./daemonServer.ts";
@@ -126,20 +126,14 @@ function tryOpenBrowser(url: string): void {
 }
 
 /**
- * Parse `--runtime` for the daemon: only LOCAL runtimes are selectable.
+ * Parse `--runtime` for the daemon: only local runtimes are selectable.
  *
- * Mirrors the launcher's validation vocabulary so both commands reject the same
- * way, and deliberately refuses a cloud runtime: the daemon has no cloud
- * execution path (#69 adds that), so accepting `hosted-sdk` here would promise a
- * default it cannot run.
+ * Mirrors the launcher's validation vocabulary so both commands reject the
+ * same unknown values the same way.
  */
 function parseDaemonRuntime(raw: string): CoachingRuntimeId {
   if (!isCoachingRuntimeId(raw)) {
     throw new Error(`invalid coaching runtime: ${raw} (expected pi, codex, or opencode)`);
-  }
-  const selection = resolveCoachingBackendSelection({ runtimeId: raw });
-  if (selection.executionLocation !== "local") {
-    throw new Error(`the daemon cannot run the ${raw} cloud runtime`);
   }
   return raw;
 }
@@ -189,8 +183,8 @@ async function runDaemon(flags: LauncherFlags): Promise<void> {
 
   // `--runtime` names the DEFAULT backend for a new run; it never filters what
   // discovery reports (see `DaemonServerOptions.defaultRuntime`). Validated here
-  // so a typo fails fast with a clear message instead of silently defaulting to
-  // pi; `hosted-sdk`/cloud is refused because the daemon serves local coaching.
+  // so a typo fails fast with a clear message instead of silently defaulting
+  // to pi.
   const defaultRuntime =
     flags.runtime === undefined ? undefined : parseDaemonRuntime(flags.runtime);
   const started = await startDaemonServer({

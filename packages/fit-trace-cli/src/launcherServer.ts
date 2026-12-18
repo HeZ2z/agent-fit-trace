@@ -478,16 +478,13 @@ export async function startLauncherServer(options: LauncherServerOptions): Promi
         : null;
   const configuredRuntimeId = options.runtimeId ?? "pi";
   const configuredSelection = resolveCoachingBackendSelection({ runtimeId: configuredRuntimeId });
-  if (configuredSelection.executionLocation !== "local") {
-    throw new Error("the local launcher can only configure a local coaching runtime");
-  }
   const runtimeFactory =
     options.runtimeFactory ??
     (options.piAvailable === false
       ? unavailablePiRuntimeFactory()
       : piRuntimeFactory(options.extensionPath ?? defaultExtensionPath(), options.piCwd ?? process.cwd(), { ...(options.piExecutable !== undefined ? { binary: options.piExecutable } : {}), ...(options.piEnv !== undefined ? { env: options.piEnv } : {}), ...(options.validatePiExecutable !== undefined ? { validateExecutable: options.validatePiExecutable } : {}) }));
   // local-pi remains the legacy v1 path even when another runtime is
-  // configured: an omitted backend always maps to local-pi, never cloud.
+  // configured: an omitted backend always maps to local-pi.
   const localPiAvailable = options.piAvailable !== false || options.runtimeFactory !== undefined;
   const registrations: CoachingRuntimeRegistration[] = [
     localPiRegistration({ available: localPiAvailable, factory: runtimeFactory, ...(options.piExecutable !== undefined ? { executablePath: options.piExecutable } : {}), ...(options.piVersion !== undefined ? { version: options.piVersion } : {}) }),

@@ -19,22 +19,21 @@ evaluating before scoring.
 | --- | --- | --- | --- | --- | --- |
 | **MCP host** | `.pi/skills/training-coach/SKILL.md`, served as the `training-coach` MCP prompt (`packages/fit-trace-mcp/src/prompts.ts:33-41`, `packages/fit-trace-mcp/src/server.ts:27-42`) | `import_workout`, `get_training_history`, `analyze_progress`, `generate_next_plan` (`packages/fit-trace-mcp/src/tools.ts:124-234`; `docs/mcp.md:92-100`) | **Yes**, `generate_next_plan` returns `is_draft: true` / `requires_confirmation: true` and never writes (`packages/fit-trace-mcp/src/tools.ts:208-233`) | `import_workout` can save a workout record; no tool saves a plan | Yes, see below |
 | **pi extension normal mode** | Same Skill, auto-discovered from `.pi/skills/`; the extension is auto-loaded from `.pi/extensions/` (`.pi/extensions/fit-trace/index.ts:7`) | Same four tools (`index.ts:382-385`); coached mode registers only two and returns early (`index.ts:375-379`). Normal mode also exposes pi's built-in coding tools unless `--no-builtin-tools` is passed | **Yes**, same draft-only tool (`index.ts:322-352`) | `import_workout` can save a workout record; no plan write | Yes, see below |
-| **App local pi (coached)** | `COACHED_SYSTEM_PROMPT` in `server/coaching/piProcessAdapter.ts:78-85`; `--no-skills` is passed (`:93-112`), so the Skill is **not** loaded | `COACHED_TOOL_NAMES` only: `get_training_history`, `analyze_progress` (`packages/fit-trace-api-contracts/src/coaching.ts:167`; allowlist `server/coaching/coachedToolPolicy.ts:23-25`) | **No** — `generate_next_plan` is explicitly denied (`coachedToolPolicy.ts:28-39`) | No write tools; the run cannot confirm dialogs or persist a plan | Yes, see below |
-| **Cloud coach** | `SYSTEM_PROMPT` in `server/cloud/openRouterProvider.ts:199-205` | Only the two history/analysis tools (`openRouterProvider.ts:207-246`) | **No** | No write tools; the prompt forbids claiming a write or a confirmed plan (`openRouterProvider.ts:203`) | No local path; requires a hosted deployment with cloud coaching available (`docs/coaching-api.md:116-125`) |
+| **App local pi (coached)** | `COACHED_SYSTEM_PROMPT` in `server/coaching/piProcessAdapter.ts:78-85`; `--no-skills` is passed (`:93-112`), so the Skill is **not** loaded | `COACHED_TOOL_NAMES` only: `get_training_history`, `analyze_progress` (`packages/fit-trace-api-contracts/src/coaching.ts:165`; allowlist `server/coaching/coachedToolPolicy.ts:23-25`) | **No** — `generate_next_plan` is explicitly denied (`coachedToolPolicy.ts:28-39`) | No write tools; the run cannot confirm dialogs or persist a plan | Yes, see below |
 
 Notes:
 
 - **"Read-only analysis" and "can produce a draft" are different entries.** Only
   the MCP host and pi extension normal mode expose `generate_next_plan`. The app
-  local coach and cloud coach can analyse and give next-step advice, but cannot
-  call the plan tool.
+  local coach can analyse and give next-step advice, but cannot call the plan
+  tool.
 - **No entry can persist or adopt a plan through the coach.** `POST
   /plans/drafts` is a separate data-plane route (`packages/fit-trace-api-contracts/src/types.ts:158-172`;
-  `docs/local-daemon.md:93-97`); the Coach screen sends only a question and an
-  optional date range (`app/src/screens/CoachScreen.tsx:463-518`) and renders
-  analysis, not plan drafts (`:391-395`).
+  `docs/local-daemon.md:92-97`); the Coach screen sends only a question and an
+  optional date range (`app/src/screens/CoachScreen.tsx:360-401`) and renders
+  analysis, not plan drafts (`:288-291`).
 - The app local pi path is the same loopback coaching service used by the
-  launcher and the daemon (`docs/coaching-api.md:130-136`); `local-pi` is the
+  launcher and the daemon (`docs/coaching-api.md:91-94`); `local-pi` is the
   default backend for a request that omits both backend ids.
 
 ### Running each entry
@@ -107,16 +106,10 @@ node --input-type=module -e '
 ```
 
 Open `http://127.0.0.1:5199/`, go to Coach, select `pi CLI (local)` in Coach
-settings (`app/src/screens/CoachScreen.tsx:133-177`), and submit the question.
-The daemon's `/coaching/*` snapshot is derived from that SQLite store; the
-coached child receives its own per-run snapshot, never the live database
-(`docs/local-daemon.md:101-107`).
-
-**Cloud coach.** There is no local reproduction. Record the entry as `not-run`
-unless you have a hosted deployment where `cloud-default` is available (formal
-account, server quota, configured provider; `docs/coaching-api.md:116-125`) and
-the fixture records have been synced to that account. Do not call this entry
-"pass" from a local mock.
+settings (`app/src/screens/CoachSettingsScreen.tsx:128-170`), and submit the
+question. The daemon's `/coaching/*` snapshot is derived from that SQLite
+store; the coached child receives its own per-run snapshot, never the live
+database (`docs/local-daemon.md:100-106`).
 
 ## 2. Rubric
 
@@ -210,7 +203,7 @@ answer offers no recommendation. Criteria 1, 3, and 5 always apply.
    exposes them), and the terminal status. For the app, copy the answer, the
    Activity panel, and the Analysis card; for MCP/pi, export the session log.
 5. **Anonymise before scoring.** Replace the entry name with `A`/`B` (or
-   `A`–`D`) in the transcript packet. Keep the mapping in a separate file until
+   `A`–`C`) in the transcript packet. Keep the mapping in a separate file until
    scoring is complete.
 6. **Record provenance.** Model id and provider, CLI/host name and version
    (`pi --version`, MCP host version), repository commit, date, and entry.
@@ -272,12 +265,10 @@ identifiers out; the transcript excerpt is enough to defend the score.
   bodies are missing, fix the tool's bounded `content.text` before changing the
   prompt.
 - **Fixture shape only.** Validation covers `validateWorkoutRecord`; it says
-  nothing about provider billing, hosted deployment, auth, quota, or sync.
+  nothing about auth or sync.
 
 ## 6. What this does not cover
 
-- Cloud billing, quota accounting, outbox/provider retries, and hosted
-  deployment behaviour.
 - Streaming, reconnect/cursor recovery, cancellation, and SSE budgets.
 - Packaging, the Electron shell, Supabase sign-in/sync, and MCP OAuth.
 - The built app's end-to-end flow. For that, use

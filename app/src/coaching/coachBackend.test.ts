@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CloudCapabilities, CoachingBackendDescriptor } from "@agent-fit-trace/api-contracts";
+import type { CoachingBackendDescriptor } from "@agent-fit-trace/api-contracts";
 import {
-  cloudOptionFromCapabilities,
   defaultCoachBackend,
   writeBackendPreference,
   descriptorToOption,
@@ -12,161 +11,47 @@ import {
   resolveLocalBackendChoice,
 } from "./coachBackend.ts";
 
-function capabilities(overrides: Partial<CloudCapabilities> = {}): CloudCapabilities {
-  return {
-    enabled: true,
-    providerConfigured: true,
-    providerEnabled: true,
-    accountFormal: true,
-    quotaConfigured: true,
-    budgetConfigured: true,
-    concurrentLimit: 2,
-    reservedCount: 0,
-    tokensRemaining: 10_000,
-    tokensReserved: 0,
-    perRunTokenBudget: 2_000,
-    perStepTokenBudget: 500,
-    perRunRequestLimit: 20,
-    tools: ["get_training_history", "analyze_progress"],
-    maxSteps: 8,
-    maxTokens: 10_000,
-    timeoutMs: 600_000,
-    ...overrides,
-  };
-}
-
-describe("cloud backend availability", () => {
-  it("advertises cloud only when one full per-run budget is reservable", () => {
-    const option = cloudOptionFromCapabilities(capabilities());
-    expect(option.available).toBe(true);
-    expect(option.unavailableReason).toBeUndefined();
-  });
-
-  it("rejects a positive balance that cannot reserve the configured per-run budget", () => {
-    const option = cloudOptionFromCapabilities(
-      capabilities({ tokensRemaining: 1, perRunTokenBudget: 2_000 }),
-    );
-    expect(option.available).toBe(false);
-    expect(option.unavailableReason?.code).toBe("quota-exhausted");
-    expect(option.unavailableReason?.message).toMatch(/per run/i);
-  });
-
-  it("uses the server's remaining balance directly (already net of reservations)", () => {
-    // Server contract: 6,000 limit - 2,000 reserved = 4,000 remaining. A
-    // 3,000 per-run budget is affordable; subtracting the reserve again
-    // would wrongly expose 2,000 and disable cloud.
-    const option = cloudOptionFromCapabilities(
-      capabilities({ tokensRemaining: 4_000, tokensReserved: 2_000, perRunTokenBudget: 3_000 }),
-    );
-    expect(option.available).toBe(true);
-    expect(option.unavailableReason).toBeUndefined();
-  });
-
-  it("does not subtract the reserve a second time", () => {
-    const option = cloudOptionFromCapabilities(
-      capabilities({ tokensRemaining: 2_500, tokensReserved: 1_000, perRunTokenBudget: 2_000 }),
-    );
-    expect(option.available).toBe(true);
-  });
-
-  it("accepts an exact per-run budget as available", () => {
-    const option = cloudOptionFromCapabilities(
-      capabilities({ tokensRemaining: 2_000, tokensReserved: 0, perRunTokenBudget: 2_000 }),
-    );
-    expect(option.available).toBe(true);
-  });
-});
-
 describe("mode-bound restore compatibility", () => {
-  it("lets the launcher replay local runs but not cloud runs it cannot serve", () => {
+  it("lets the launcher replay local runs", () => {
     expect(isBackendSupportedInMode("local-pi", "launcher")).toBe(true);
-    expect(isBackendSupportedInMode("cloud-default", "launcher")).toBe(false);
+    expect(isBackendSupportedInMode("local-codex", "launcher")).toBe(true);
   });
 
-  it("never replays a local launcher run through a plain browser", () => {
-    expect(isBackendSupportedInMode("local-pi", "browser")).toBe(false);
-    expect(isBackendSupportedInMode("cloud-default", "browser")).toBe(true);
+  it("keeps explicit embedding replayable and inactive mode unsupported", () => {
+    expect(isBackendSupportedInMode("local-pi", "explicit")).toBe(true);
+    expect(isBackendSupportedInMode("local-pi", "inactive")).toBe(false);
   });
 });
 
-describe("cloud default with a daemon proxy", () => {
-  it("prefers cloud for a formal account when no preference is stored", () => {
-    expect(
-      defaultCoachBackend({ mode: "launcher", accountId: "user-cloud", guest: false, cloudProxy: true }),
-    ).toBe("cloud-default");
-  });
-
-  it("never gives a guest a cloud preference", () => {
-    expect(
-      defaultCoachBackend({ mode: "launcher", accountId: "guest-cloud", guest: true, cloudProxy: true }),
-    ).toBeNull();
-  });
-
-  it("keeps a stored local preference ahead of the cloud default", () => {
-    writeBackendPreference("user-local", "local-codex");
-    expect(
-      defaultCoachBackend({ mode: "launcher", accountId: "user-local", guest: false, cloudProxy: true }),
-    ).toBe("local-codex");
-  });
-
-  it("lets a proxy launcher replay cloud runs, while the legacy launcher still cannot", () => {
-    expect(isBackendSupportedInMode("cloud-default", "launcher", true)).toBe(true);
-    expect(isBackendSupportedInMode("cloud-default", "launcher", false)).toBe(false);
-  });
-
-  it("keeps an unavailable saved preference instead of silently switching", () => {
+describe("local default with a launcher", () => {
+  it("keeps a stored local preference instead of silently switching", () => {
     const choice = preferredBackendChoice({
       preference: "local-codex",
       defaultId: null,
       options: [localPiOption(true)],
-      cloudProxy: true,
     });
     expect(choice.backendId).toBe("local-codex");
     expect(choice.source).toBe("preference");
   });
 
-  it("ignores a saved cloud preference in a launcher with no cloud proxy", () => {
+  it("falls back to the automatic local choice when no preference is stored", () => {
     const choice = preferredBackendChoice({
-      preference: "cloud-default",
+      preference: null,
       defaultId: null,
       options: [localPiOption(true)],
-      cloudProxy: false,
-      cloudSupported: false,
     });
     expect(choice).toEqual({ backendId: "local-pi", source: "automatic" });
   });
 
-  it("keeps a saved cloud preference where cloud is addressable", () => {
-    const choice = preferredBackendChoice({
-      preference: "cloud-default",
-      defaultId: null,
-      options: [localPiOption(true), cloudOptionFromCapabilities(capabilities())],
-      cloudProxy: true,
-      cloudSupported: true,
-    });
-    expect(choice).toEqual({ backendId: "cloud-default", source: "preference" });
-  });
-
-  it("uses cloud only when the option is actually available", () => {
-    const unavailable = {
-      ...cloudOptionFromCapabilities(capabilities({ enabled: false })),
-    };
+  it("uses the server's explicit local default ahead of automatic selection", () => {
     expect(
       preferredBackendChoice({
         preference: null,
-        defaultId: null,
-        options: [localPiOption(true), unavailable],
-        cloudProxy: true,
-      }).backendId,
-    ).toBe("local-pi");
-    expect(
-      preferredBackendChoice({
-        preference: null,
-        defaultId: null,
-        options: [localPiOption(true), cloudOptionFromCapabilities(capabilities())],
-        cloudProxy: true,
+        defaultId: "local-codex",
+        defaultSource: "runtime",
+        options: [localPiOption(true)],
       }),
-    ).toEqual({ backendId: "cloud-default", source: "cloud-default" });
+    ).toEqual({ backendId: "local-codex", source: "runtime" });
   });
 });
 
@@ -217,18 +102,15 @@ describe("a saved local preference survives a reload", () => {
     // launcher mode, so choosing Codex in settings survived only until the next
     // reload — the radio said Codex while the run used pi.
     writeBackendPreference("user-a", "local-codex");
-    expect(defaultCoachBackend({ mode: "launcher", accountId: "user-a", guest: false })).toBe("local-codex");
+    expect(defaultCoachBackend({ mode: "launcher", accountId: "user-a" })).toBe("local-codex");
   });
 
   it("waits for discovery with no local preference", () => {
-    expect(defaultCoachBackend({ mode: "launcher", accountId: "user-b", guest: false })).toBeNull();
-    writeBackendPreference("user-c", "cloud-default");
-    // Launcher serves local coaching; a cloud preference belongs to browser mode.
-    expect(defaultCoachBackend({ mode: "launcher", accountId: "user-c", guest: false })).toBeNull();
+    expect(defaultCoachBackend({ mode: "launcher", accountId: "user-b" })).toBeNull();
   });
 
   it("a guest waits for discovery", () => {
-    expect(defaultCoachBackend({ mode: "launcher", accountId: null, guest: true })).toBeNull();
+    expect(defaultCoachBackend({ mode: "launcher", accountId: null })).toBeNull();
   });
 });
 

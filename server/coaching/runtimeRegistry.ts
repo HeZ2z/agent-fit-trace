@@ -12,20 +12,17 @@
  *   never advertised as available.
  * - `local-pi` remains the legacy path: a service constructed with the old
  *   `runtimeFactory` option gets an implicit local-pi registration.
- * - `cloud-default` additionally passes the fail-closed qualification helper
- *   (trusted identity + configured quota + provider). Discovery metadata is
- *   server-derived; the browser cannot assert availability or entitlement.
+ * - Discovery metadata is server-derived; the browser cannot assert
+ *   availability.
  */
 import type {
   CoachingAvailabilityReason,
   CoachingBackendCapabilities,
   CoachingBackendDescriptor,
   CoachingBackendId,
-  CoachingCloudQuota,
   CoachingCapabilityDiscovery,
   CoachingExecutionLocation,
   CoachingRuntimeId,
-  CoachingTrustedIdentity,
 } from "@agent-fit-trace/api-contracts";
 import {
   COACHED_TOOL_NAMES,
@@ -36,7 +33,6 @@ import {
   COACHING_PROTOCOL_VERSION,
   COACHING_SSE_TERMINAL_RESERVE_BYTES,
   MAX_COACHING_SSE_TOTAL_BYTES,
-  qualifyCloudBackend,
 } from "@agent-fit-trace/api-contracts";
 
 /** Terminal report from the runtime, with exit confirmation. */
@@ -254,7 +250,6 @@ const MAX_EVENT_BYTES = MAX_COACHING_SSE_TOTAL_BYTES - COACHING_SSE_TERMINAL_RES
  * them; unimplemented engines keep `false`/`unsupported` even while planned.
  */
 export function defaultCapabilitiesFor(backendId: CoachingBackendId): CoachingBackendCapabilities {
-  const { executionLocation } = COACHING_BACKEND_DEFINITIONS[backendId];
   const isPi = backendId === "local-pi";
   return {
     capabilityVersion: COACHING_CAPABILITY_VERSION,
@@ -269,11 +264,11 @@ export function defaultCapabilitiesFor(backendId: CoachingBackendId): CoachingBa
     maxInputBytes: MAX_INPUT_BYTES,
     maxEvents: MAX_EVENTS,
     maxEventBytes: MAX_EVENT_BYTES,
-    accountEligibility: executionLocation === "cloud" ? "required" : "not-required",
-    quotaReservation: executionLocation === "cloud" ? "required" : "not-required",
+    accountEligibility: "not-required",
+    quotaReservation: "not-required",
     // A local CLI runs on the user's device but still sends prompts and
     // snapshot-derived context to that CLI's configured model provider.
-    dataDestination: executionLocation === "cloud" ? "vendor-api" : "cli-provider",
+    dataDestination: "cli-provider",
   };
 }
 
@@ -340,8 +335,6 @@ function displayNameFor(backendId: CoachingBackendId): string {
       return "Codex CLI (local)";
     case "local-opencode":
       return "OpenCode CLI (local)";
-    case "cloud-default":
-      return "Cloud coach";
   }
 }
 
@@ -349,10 +342,6 @@ export interface CoachingDiscoveryOptions {
   registry: CoachingRuntimeRegistry;
   /** Legacy local-pi factory from `CoachingServiceOptions.runtimeFactory`. */
   legacyLocalPiFactory?: RuntimeFactory;
-  /** Trusted classification; must originate from the verified identity layer (#5). */
-  identity?: CoachingTrustedIdentity | null;
-  cloudQuota?: CoachingCloudQuota | null;
-  cloudProviderConfigured?: boolean;
   /**
    * Backend a run should use when it names none. Server-configured (the
    * daemon's `--runtime`), never inferred from a request.
@@ -362,45 +351,15 @@ export interface CoachingDiscoveryOptions {
 }
 
 /**
- * Build the versioned discovery payload for one verified caller.
+ * Build the versioned discovery payload for one caller.
  *
  * Every known backend is present. `local-pi` is available only when a
- * registration (or the legacy factory) exists and is available. Cloud is
- * available only when qualification passes AND a cloud adapter is registered;
- * this slice registers none, so it stays explicitly unavailable.
+ * registration (or the legacy factory) exists and is available.
  */
 export function buildCoachingDiscovery(options: CoachingDiscoveryOptions): CoachingCapabilityDiscovery {
   const backends: CoachingBackendDescriptor[] = [];
   for (const backendId of COACHING_BACKEND_IDS) {
     const registration = options.registry.get(backendId);
-    if (backendId === "cloud-default") {
-      const qualification = qualifyCloudBackend({
-        identity: options.identity,
-        quota: options.cloudQuota,
-        providerConfigured: options.cloudProviderConfigured,
-      });
-      if (!qualification.eligible) {
-        backends.push(
-          plannedDescriptor(
-            backendId,
-            qualification.reason ?? unavailableReason("identity-unverified", "Cloud eligibility could not be verified."),
-          ),
-        );
-        continue;
-      }
-      if (registration === undefined || registration.factory === undefined) {
-        backends.push(
-          plannedDescriptor(
-            backendId,
-            unavailableReason("adapter-not-implemented", "Cloud coaching is eligible but no cloud adapter is configured."),
-          ),
-        );
-        continue;
-      }
-      backends.push(registrationDescriptor(registration));
-      continue;
-    }
-
     if (registration !== undefined) {
       backends.push(registrationDescriptor(registration));
       continue;

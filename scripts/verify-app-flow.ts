@@ -673,7 +673,6 @@ async function main(): Promise<number> {
           "FIT_TRACE_API_BASE_URL",
           "FIT_TRACE_SYNC_PUBLIC_KEYS",
           "FIT_TRACE_SYNC_TRUSTED_SUPABASE_AUTH",
-          "FIT_TRACE_CLOUD_API_BASE_URL",
         ]) {
           childEnv[key] = "";
         }
